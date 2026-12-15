@@ -2,11 +2,11 @@
 
 :root {
   --sl-color-accent-low: hsl(268, 52%, 16%);
-  --sl-color-accent: hsl(268, 88%, 66%);
+  --sl-color-accent: hsl(268, 95%, 78%);
   --sl-color-accent-high: hsl(268, 88%, 88%);
 
-  --of-surface-1: hsla(231, 28%, 12%, 0.95);
-  --of-surface-2: hsla(231, 26%, 10%, 0.96);
+  --of-surface-1: hsl(231, 28%, 12%);
+  --of-surface-2: hsl(231, 26%, 10%);
   --of-border-soft: hsla(231, 30%, 70%, 0.18);
   --of-border-strong: hsla(268, 70%, 70%, 0.38);
   --of-shadow: 0 12px 34px hsla(248, 70%, 5%, 0.38);
@@ -14,6 +14,17 @@
   --of-radius-sm: 10px;
 
   --sl-content-width: 54rem;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: hsl(268, 72%, 95%);
+  --sl-color-accent: hsl(268, 75%, 42%);
+  --sl-color-accent-high: hsl(268, 85%, 30%);
+  --of-surface-1: hsl(231, 40%, 99%);
+  --of-surface-2: hsl(231, 40%, 96%);
+  --of-border-soft: hsla(231, 30%, 38%, 0.2);
+  --of-shadow: 0 12px 34px hsla(248, 40%, 25%, 0.12);
+  --muted-foreground: var(--gray-3);
 }
 
 html {
@@ -63,7 +74,6 @@ html {
   border: 1px solid var(--of-border-soft);
   border-radius: 8px;
   padding: 0.14rem 0.4rem;
-  background: hsla(230, 22%, 16%, 0.8);
 }
 
 /* Hero */
@@ -97,8 +107,8 @@ html {
 [data-has-hero] .hero a[data-variant="primary"] {
   border: none;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--sl-color-accent) 0%, hsl(253, 95%, 68%) 100%);
-  color: hsl(234, 28%, 9%);
+  background: linear-gradient(135deg, hsl(268, 76%, 45%), hsl(253, 80%, 50%));
+  color: white;
   font-weight: 700;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
@@ -111,12 +121,13 @@ html {
 [data-has-hero] .hero a[data-variant="secondary"] {
   border-radius: 10px;
   border-color: var(--of-border-strong);
-  background: hsla(229, 26%, 13%, 0.5);
+  background: var(--of-surface-1);
+  color: var(--sl-color-white);
 }
 
 [data-has-hero] .hero a[data-variant="secondary"]:hover {
   border-color: var(--sl-color-accent);
-  background: hsla(229, 26%, 13%, 0.85);
+  background: var(--of-surface-2);
 }
 
 /* Cards */
@@ -203,7 +214,6 @@ html {
   margin: 1rem 0 1.4rem;
   border-radius: var(--of-radius-sm) !important;
   border: 1px solid var(--of-border-soft) !important;
-  background: linear-gradient(180deg, hsla(230, 26%, 11%, 0.92), hsla(230, 24%, 9%, 0.9));
   overflow-x: auto;
 }
 
@@ -213,7 +223,7 @@ html {
   padding: 1.1rem 1.2rem 1.1rem 1.9rem;
   border: 1px solid var(--of-border-soft);
   border-radius: 12px;
-  background: linear-gradient(180deg, hsla(230, 26%, 11%, 0.76), hsla(230, 24%, 9%, 0.58));
+  background: var(--of-surface-1);
 }
 
 [data-has-hero] .sl-markdown-content > ul li {
@@ -247,11 +257,11 @@ html {
 
 :not([data-has-hero]) .sl-markdown-content table th {
   font-weight: 650;
-  background: hsla(268, 40%, 18%, 0.45);
+  background: var(--of-surface-2);
 }
 
 :not([data-has-hero]) .sl-markdown-content table tr:hover td {
-  background: hsla(268, 34%, 18%, 0.25);
+  background: var(--of-surface-1);
 }
 
 /* Link polish */
@@ -272,7 +282,6 @@ html {
 
 .sidebar-pane {
   border-right: 1px solid var(--of-border-soft);
-  background: linear-gradient(180deg, hsla(230, 22%, 10%, 0.9), hsla(230, 20%, 9%, 0.9));
 }
 
 .site-title {
@@ -363,7 +372,12 @@ html {
 
   [data-has-hero] .sl-markdown-content pre {
     font-size: 0.88rem;
-    padding: 0.75rem 0.85rem;
+    /* Expressive Code already pads each line and the code block. */
+    padding: 0;
+  }
+
+  [data-has-hero] .sl-markdown-content > .expressive-code {
+    margin-inline: -1rem;
   }
 
   :not([data-has-hero]) .sl-markdown-content pre {

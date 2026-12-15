@@ -6,6 +6,7 @@
     "dev": "astro dev",
     "start": "astro dev",
     "build": "astro build",
+    "check:contrast": "node scripts/check-contrast.mjs",
     "preview": "astro preview",
     "astro": "astro"
   },
@@ -14,6 +15,10 @@
     "astro": "^7.5.1",
     "sharp": "^0.35.6",
     "starlight-theme-black": "^0.7.2"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright": "1.66.0"
   },
   "overrides": {
     "svgo@4.1.0": {
