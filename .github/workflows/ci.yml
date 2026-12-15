@@ -78,6 +78,29 @@ jobs:
           dotnet test tests/Orleans.FSharp.Integration
           --filter "FullyQualifiedName~Functional|FullyQualifiedName~ChatRoomSample|FullyQualifiedName~RollingUpdate|FullyQualifiedName~RollingDurable|FullyQualifiedName~StreamingIntegrationTests"
           --verbosity normal ${{ matrix.arg }}
+      # Source builds against each Orleans version do not prove the NuGet consumption path:
+      # published libraries are compiled against the floor, then loaded with the app's runtime.
+      # Keep the newest test host/dependencies but replace the libraries in an isolated copy.
+      - name: Verify floor-built stream controls on the newest Orleans runtime
+        if: matrix.version != '10.1.0'
+        timeout-minutes: 5
+        env:
+          ORLEANS_FSHARP_REQUIRE_STREAM_START_POSITIONS: '1'
+        shell: bash
+        run: |
+          dotnet build src/Orleans.FSharp.Runtime --verbosity minimal
+          compatibility_dir="$(mktemp -d)"
+          cp -a "tests/Orleans.FSharp.Integration/bin/${{ matrix.version }}/Debug/net10.0/." "$compatibility_dir/"
+          for project in Orleans.FSharp.Abstractions Orleans.FSharp Orleans.FSharp.Runtime; do
+            floor_output="src/$project/bin/10.1.0/Debug/net10.0"
+            cp "$floor_output/$project.dll" "$floor_output/$project.pdb" "$compatibility_dir/"
+            cmp "$floor_output/$project.dll" "$compatibility_dir/$project.dll"
+          done
+          # Floor-only rejection cases are covered by the normal floor matrix leg.
+          dotnet vstest "$compatibility_dir/Orleans.FSharp.Integration.dll" \
+            --TestCaseFilter:"FullyQualifiedName~StreamStartPositionStreamingIntegrationTests&FullyQualifiedName!~.Floor" \
+            --logger:trx --ResultsDirectory:"$compatibility_dir/results"
+          python3 scripts/check-stream-replay.py "$compatibility_dir/results"
       # The sample is a real console process, not a test host: `dotnet build` alone would not
       # notice it crashing on its first grain call — which is exactly how it stayed broken for as
       # long as it did (see docs/functional-grains.md, "Running a silo from a standalone F#
@@ -393,7 +416,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v5.* ]]; then
             candidate="${GITHUB_REF_NAME#v}"
           else
-            candidate="5.0.2-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+            candidate="5.1.0-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
           fi
           echo "version=$candidate" >> "$GITHUB_OUTPUT"
           echo "Release candidate: $candidate"

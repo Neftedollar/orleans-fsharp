@@ -12,6 +12,21 @@ open Orleans.Hosting
 module StreamProviders =
 
     /// <summary>
+    /// Set the initial default for one named persistent stream provider (Orleans 10.4+).
+    /// Explicit subscription positions and concrete checkpoints take precedence. This does
+    /// not register a provider or rewind existing subscriptions; configure every pulling-agent silo.
+    /// </summary>
+    let withInitialSubscriptionStartPosition
+        (name: string)
+        (position: Orleans.FSharp.Streaming.StreamStartPosition)
+        (builder: ISiloBuilder)
+        : ISiloBuilder =
+        if isNull builder then
+            nullArg (nameof builder)
+        Orleans.FSharp.Streaming.StreamSubscriptionInterop.configureDefault name position builder.Services
+        builder
+
+    /// <summary>
     /// Finds a static extension method on ISiloBuilder by name and parameter count, searching loaded assemblies.
     /// Throws InvalidOperationException with a helpful message naming the package if the method is not found.
     /// </summary>
