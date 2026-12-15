@@ -14,11 +14,6 @@
     <None Include="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
-  <!-- FSharp.Analyzers.SDK 0.37.2 pins FSharp.Core 10.0.101; suppress NU1608 -->
-  <PropertyGroup>
-    <NoWarn>$(NoWarn);NU1608</NoWarn>
-  </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="FSharp.Analyzers.SDK" />
   </ItemGroup>

@@ -32,53 +32,47 @@
     <PackageVersion Include="Microsoft.Orleans.Clustering.Redis"             Version="$(OrleansVersion)" />
     <PackageVersion Include="Microsoft.Orleans.Persistence.Redis"            Version="$(OrleansVersion)" />
     <PackageVersion Include="Microsoft.Orleans.Persistence.Memory"           Version="$(OrleansVersion)" />
-    <!-- Patch Dashboard 10.1's vulnerable 1.15 dependency without downgrading the
-         OpenTelemetry 1.18 dependency required by Dashboard 10.4.2. -->
-    <PackageVersion Include="OpenTelemetry.Api"                              Version="1.18.0" />
+    <!-- Override Dashboard 10.1's vulnerable 1.15 dependency. 1.20.x also satisfies
+         Dashboard 10.4.2 without pulling DiagnosticSource 11 into net10.0. -->
+    <PackageVersion Include="OpenTelemetry.Api"                              Version="1.20.1" />
 
-    <!-- Microsoft.Extensions / ASP.NET Core
-         Previously floated at 10.*; reconciled to highest 10.x in local cache. -->
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions"     Version="10.0.9" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection"      Version="10.0.9" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting"                  Version="10.0.9" />
-    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.9" />
-    <PackageVersion Include="Microsoft.AspNetCore.TestHost"                  Version="10.0.9" />
+    <!-- Keep Microsoft.Extensions and ASP.NET Core on the same .NET 10 servicing release. -->
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions"     Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection"      Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting"                  Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost"                  Version="10.0.16" />
 
-    <!-- Test tooling
-         Microsoft.NET.Test.Sdk previously floated at 17.*; highest 17.x = 17.14.1.
-         xunit previously floated at 2.*; highest 2.x = 2.9.3.
-         xunit.runner.visualstudio previously floated at 2.*; highest 2.x = 2.8.2.
-         FsCheck/FsCheck.Xunit: reconciled from 2.* (examples) and 3.* (solution); picking 3.3.3. -->
-    <PackageVersion Include="Microsoft.NET.Test.Sdk"                        Version="17.14.1" />
+    <!-- Keep test tooling in sync with the standalone template. The older domain
+         examples explicitly opt into FsCheck 2.x through VersionOverride. -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk"                        Version="17.14.2" />
     <PackageVersion Include="xunit"                                         Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio"                     Version="2.8.2" />
-    <PackageVersion Include="FsCheck"                                       Version="3.3.3" />
-    <PackageVersion Include="FsCheck.Xunit"                                 Version="3.3.3" />
+    <PackageVersion Include="FsCheck"                                       Version="3.6.0" />
+    <PackageVersion Include="FsCheck.Xunit"                                 Version="3.6.0" />
     <PackageVersion Include="Unquote"                                       Version="7.0.1" />
 
     <!-- F# ecosystem -->
-    <!-- FSharp.Core: pinned to match the SDK version shipped with .NET 10 toolchain (dotnet-sdk 10.1.201).
+    <!-- Match the FSharp.Core shipped by SDK 10.0.201 and required by FSharp.Analyzers.SDK 0.37.2.
          Without this pin, NuGet resolves the lowest-common-denominator from transitive deps (9.0.300),
          which breaks the 'and!' CE construct (FS3343). -->
     <PackageVersion Include="FSharp.Core"                                   Version="10.1.201" />
     <PackageVersion Include="FSharp.Analyzers.SDK"                          Version="0.37.2" />
     <!-- FsToolkit.ErrorHandling: reconciled from 5.2.0 (src) and 5.* (template); pinned to 5.2.0 -->
     <PackageVersion Include="FsToolkit.ErrorHandling"                       Version="5.2.0" />
-    <PackageVersion Include="IcedTasks"                                     Version="0.11.9" />
+    <PackageVersion Include="IcedTasks"                                     Version="0.11.10" />
     <PackageVersion Include="FSharp.SystemTextJson"                         Version="1.4.36" />
     <!-- 1.0.0 added the dynamic resumable-code path; 1.1.1 is the current stable release. -->
     <PackageVersion Include="FSharp.Control.TaskSeq"                        Version="1.1.1" />
 
     <!-- Other libraries -->
-    <PackageVersion Include="Polly"                                         Version="8.7.0" />
+    <PackageVersion Include="Polly"                                         Version="8.9.1" />
     <!-- Serilog.Extensions.Logging previously floated at 10.*; only 10.x in cache = 10.0.0 -->
     <PackageVersion Include="Serilog.Extensions.Logging"                    Version="10.0.0" />
-    <PackageVersion Include="Serilog.Sinks.Console"                        Version="6.1.1" />
-    <!-- 7.2.6 is the current stable release and contains the fixes for the
-         template-parser advisories affecting the older 5.x/6.x/early 7.x line. -->
-    <PackageVersion Include="Scriban"                                       Version="7.2.6" />
+    <PackageVersion Include="Serilog.Sinks.Console"                        Version="6.1.2" />
+    <PackageVersion Include="Scriban"                                       Version="7.6.1" />
     <PackageVersion Include="TypeShape"                                     Version="10.0.0" />
-    <PackageVersion Include="StackExchange.Redis"                           Version="2.13.17" />
+    <PackageVersion Include="StackExchange.Redis"                           Version="2.13.23" />
 
     <!-- Fable packages (examples/fable-fullstack only) -->
     <PackageVersion Include="Fable.Remoting.Server"                         Version="5.42.0" />
@@ -87,7 +81,7 @@
     <!-- Build-time tooling (referenced from Directory.Build.targets with PrivateAssets="All") -->
     <!-- SourceLink 8.0.0 pulls Microsoft.Build.Tasks.Git affected by CVE-2026-62900.
          This is build-time tooling only; it does not change the consumer SDK or Orleans floor. -->
-    <PackageVersion Include="Microsoft.SourceLink.GitHub"                   Version="10.0.403" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub"                   Version="10.0.405" />
     <PackageVersion Include="MinVer"                                        Version="6.1.0" />
   </ItemGroup>
 </Project>
