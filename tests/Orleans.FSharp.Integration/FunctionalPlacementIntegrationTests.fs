@@ -176,7 +176,11 @@ module FunctionalPlacementDomain =
     type MigrationReport =
         { value: int
           instanceToken: string
-          siloName: string }
+          siloName: string
+          direct: int
+          encoded: int
+          directExists: bool
+          encodedExists: bool }
 
     [<NoEquality; NoComparison>]
     type MigratingApi =
@@ -204,6 +208,14 @@ module FunctionalPlacementDomain =
         [<Literal>]
         let private ProbePayloadKey = "integration/migration-probe/v1"
 
+        let private direct =
+            PersistentState.create<int> "direct" "Default"
+            |> PersistentState.withCodec FunctionalPersistenceCodec.OrleansBinary
+
+        let private encoded =
+            PersistentState.create<int> "encoded" "Default"
+            |> PersistentState.withCodec FunctionalPersistenceCodec.FSharpJson
+
         let definition =
             grainFor MigratingApi.contract {
                 defaultState (fun () ->
@@ -211,6 +223,8 @@ module FunctionalPlacementDomain =
                       instanceToken = Guid.NewGuid().ToString "N" })
 
                 placement Random
+                usePersistentState direct (fun _ -> -1)
+                usePersistentState encoded (fun _ -> -2)
 
                 migrationParticipant (fun activation ->
                     let marker = $"marker:{activation.key}"
@@ -224,19 +238,30 @@ module FunctionalPlacementDomain =
                             | Some restored -> MigrationProbe.recordRehydrated activation.key restored
                             | None -> failwith $"migration payload '{ProbePayloadKey}' was not restored"))
 
-                handle (_.setValue) (fun _ state value -> task { return { state with value = value }, () })
+                handle (_.setValue) (fun context state value ->
+                    task {
+                        (context.persistentState direct).State <- value
+                        (context.persistentState encoded).State <- 0
+                        return { state with value = value }, ()
+                    })
 
                 handle
                     (_.report)
                     (fun context state () ->
                         task {
                             let details = context.services.GetRequiredService<ILocalSiloDetails>()
+                            let directFacet = context.persistentState direct
+                            let encodedFacet = context.persistentState encoded
 
                             return
                                 state,
                                 { value = state.value
                                   instanceToken = state.instanceToken
-                                  siloName = details.Name }
+                                  siloName = details.Name
+                                  direct = directFacet.State
+                                  encoded = encodedFacet.State
+                                  directExists = directFacet.RecordExists
+                                  encodedExists = encodedFacet.RecordExists }
                         })
 
                 handle
@@ -601,12 +626,15 @@ type FunctionalPlacementIntegrationTests(fixture: FunctionalPlacementFixture) =
         }
 
     [<Fact>]
-    member _.``migrateOnIdle moves the activation and preserves ephemeral state and participant payloads``
+    member _.``migrateOnIdle preserves ephemeral state, unwritten facets and participant payloads across silos``
         () =
         task {
             let key = Guid.NewGuid().ToString "N"
             let grain = MigratingApi.ref fixture.Client key
 
+            let! cold = grain.report ()
+            Assert.Equal(-1, cold.direct)
+            Assert.Equal(-2, cold.encoded)
             do! grain.setValue 42
             let! before = grain.report ()
             do! grain.migrate (fixture.OtherSiloAddress before.siloName)
@@ -629,6 +657,10 @@ type FunctionalPlacementIntegrationTests(fixture: FunctionalPlacementFixture) =
             Assert.NotEqual<string>(before.siloName, after.siloName)
             Assert.Equal(42, after.value)
             Assert.Equal(before.instanceToken, after.instanceToken)
+            Assert.Equal(42, after.direct)
+            Assert.Equal(0, after.encoded)
+            Assert.False(after.directExists)
+            Assert.False(after.encodedExists)
         }
 
     [<Fact>]

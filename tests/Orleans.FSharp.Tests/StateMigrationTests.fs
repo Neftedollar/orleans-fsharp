@@ -166,6 +166,36 @@ let ``validate returns empty list for empty migration list`` () =
     let errors = StateMigration.validate []
     test <@ errors = [] @>
 
+[<Theory; InlineData(2); InlineData(1)>]
+let ``validate rejects migrations which do not advance the version`` target =
+    let migrations = [ StateMigration.migration<int, int> 2 target id ]
+    test <@ StateMigration.validate migrations |> List.exists (fun error -> error.Contains "must advance") @>
+
+[<Fact>]
+let ``applyMigrations rejects a gap before running any transforms`` () =
+    let mutable calls = 0
+    let count value =
+        calls <- calls + 1
+        value
+
+    let migrations =
+        [ StateMigration.migration<int, int> 1 2 count
+          StateMigration.migration<int, int> 3 4 count ]
+
+    let error =
+        Assert.Throws<System.InvalidOperationException>(fun () ->
+            StateMigration.applyMigrations<int> migrations 1 (box 42) |> ignore)
+
+    Assert.Contains("Gap", error.Message)
+    Assert.Equal(0, calls)
+
+[<Theory; InlineData(0); InlineData(2)>]
+let ``tryApplyMigrations rejects a version with no matching start before the latest version`` version =
+    let migrations = [ StateMigration.migration<int, int> 1 3 ((+) 1) ]
+    test <@ StateMigration.tryApplyMigrations<int> migrations version (box 42) |> Result.isError @>
+    test <@ StateMigration.tryApplyMigrations<int> migrations 1 (box 42) = Ok 43 @>
+    test <@ StateMigration.tryApplyMigrations<int> migrations 3 (box 42) = Ok 42 @>
+
 // ---------------------------------------------------------------------------
 // tryApplyMigrations tests
 // ---------------------------------------------------------------------------

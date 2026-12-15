@@ -48,47 +48,12 @@ module StateMigration =
             Migrate = fun (o: obj) -> (o :?> 'TOld) |> migrate |> box
         }
 
-    /// <summary>
-    /// Applies a chain of migrations to upgrade state from any older version to the current version.
-    /// Migrations are sorted by FromVersion and applied sequentially from the given
-    /// <paramref name="currentVersion"/> up to the latest available migration.
-    /// </summary>
-    /// <param name="migrations">The list of migrations to consider.</param>
-    /// <param name="currentVersion">The version of the provided state.</param>
-    /// <param name="state">The boxed state value at the given version.</param>
-    /// <typeparam name="'T">The target state type after all migrations are applied.</typeparam>
-    /// <returns>The migrated state value, unboxed to the target type.</returns>
-    /// <exception cref="System.InvalidCastException">
-    /// The final migrated value is not actually a <typeparamref name="'T"/> — for example because
-    /// no migration applies to <paramref name="currentVersion"/> and <paramref name="state"/>
-    /// itself is not a <typeparamref name="'T"/>, or the migration chain does not end at
-    /// <typeparamref name="'T"/>.
-    /// </exception>
-    let applyMigrations<'T> (migrations: Migration<obj, obj> list) (currentVersion: int) (state: obj) : 'T =
-        let sorted =
-            migrations
-            |> List.sortBy (fun m -> m.FromVersion)
-
-        let applicable =
-            sorted
-            |> List.filter (fun m -> m.FromVersion >= currentVersion)
-
-        let result =
-            applicable
-            |> List.fold (fun acc m -> m.Migrate acc) state
-
-        result :?> 'T
-
-    /// <summary>
-    /// Validates that a list of migrations forms a contiguous chain from the starting
-    /// version to the ending version, with no gaps or duplicates.
-    /// </summary>
-    /// <param name="migrations">The list of migrations to validate.</param>
-    /// <returns>A list of validation error messages. Empty if the chain is valid.</returns>
-    let validate (migrations: Migration<obj, obj> list) : string list =
-        let sorted = migrations |> List.sortBy (fun m -> m.FromVersion)
-
+    let private validateSorted (sorted: Migration<obj, obj> list) : string list =
         [
+            for step in sorted do
+                if step.ToVersion <= step.FromVersion then
+                    yield $"Migration from version {step.FromVersion} to {step.ToVersion} must advance the version."
+
             // Check for duplicate FromVersion
             let duplicates =
                 sorted
@@ -105,9 +70,46 @@ module StateMigration =
         ]
 
     /// <summary>
+    /// Validates that a list of migrations forms a strictly advancing, contiguous chain
+    /// with no gaps or duplicates.
+    /// </summary>
+    /// <param name="migrations">The list of migrations to validate.</param>
+    /// <returns>A list of validation error messages. Empty if the chain is valid.</returns>
+    let validate (migrations: Migration<obj, obj> list) : string list =
+        migrations |> List.sortBy _.FromVersion |> validateSorted
+
+    let private plan migrations currentVersion =
+        let sorted = migrations |> List.sortBy _.FromVersion
+
+        match validateSorted sorted with
+        | [] ->
+            match List.tryLast sorted with
+            | Some last when currentVersion < last.ToVersion ->
+                match sorted |> List.skipWhile (fun step -> step.FromVersion < currentVersion) with
+                | first :: _ as applicable when first.FromVersion = currentVersion -> Ok applicable
+                | _ -> Error [ $"No migration starts at version {currentVersion}." ]
+            | _ -> Ok []
+        | errors -> Error errors
+
+    let private applyPlan<'T> steps (state: obj) =
+        (state, steps) ||> List.fold (fun acc step -> step.Migrate acc) |> unbox<'T>
+
+    /// <summary>Validates and applies the contiguous chain starting at the stored version.</summary>
+    /// <param name="migrations">The list of migrations to validate and apply.</param>
+    /// <param name="currentVersion">The version of the provided state.</param>
+    /// <param name="state">The boxed state value; returned unchanged when already at or past the latest version.</param>
+    /// <typeparam name="'T">The target state type after all migrations are applied.</typeparam>
+    /// <exception cref="System.InvalidOperationException">The chain is invalid or lacks a required starting version.</exception>
+    /// <exception cref="System.InvalidCastException">A migration receives or returns an incompatible type.</exception>
+    let applyMigrations<'T> (migrations: Migration<obj, obj> list) (currentVersion: int) (state: obj) : 'T =
+        match plan migrations currentVersion with
+        | Ok steps -> applyPlan<'T> steps state
+        | Error errors -> invalidOp (String.concat " " errors)
+
+    /// <summary>
     /// Validates the migration chain and, if valid, applies all migrations to upgrade the state.
     /// Returns <c>Ok 'T</c> on success, or <c>Error (string list)</c> with validation errors if
-    /// the chain has gaps or duplicate versions.
+    /// the chain is invalid or lacks a required starting version.
     /// </summary>
     /// <param name="migrations">The list of migrations to validate and apply.</param>
     /// <param name="currentVersion">The version of the provided state.</param>
@@ -133,9 +135,6 @@ module StateMigration =
         (currentVersion: int)
         (state: obj)
         : Result<'T, string list> =
-        let errors = validate migrations
-
-        if errors.IsEmpty then
-            Ok(applyMigrations<'T> migrations currentVersion state)
-        else
-            Error errors
+        match plan migrations currentVersion with
+        | Ok steps -> Ok(applyPlan<'T> steps state)
+        | Error errors -> Error errors

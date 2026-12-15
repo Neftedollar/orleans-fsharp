@@ -48,7 +48,8 @@ module Serialization =
     /// <summary>
     /// Creates a new JsonSerializerOptions instance configured for F# types with
     /// the specified additional converters. Starts from the pre-configured
-    /// <see cref="fsharpJsonOptions"/> and adds each converter.
+    /// <see cref="fsharpJsonOptions"/> and appends each converter. Existing converters
+    /// keep precedence so previously stored JSON continues to decode the same way.
     /// </summary>
     /// <param name="converters">Additional JsonConverter instances to register.</param>
     /// <returns>A new JsonSerializerOptions with F# support and the additional converters.</returns>

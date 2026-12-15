@@ -87,6 +87,23 @@ let private durableFixture name =
     |> Convert.FromBase64String
 
 [<Fact>]
+let ``a tagged option codec distinguishes nested None values and reads historical JSON`` () =
+    let services, binary = binaryCodec ()
+    use _provider = services
+    let options = FSharpJson.options.WithUnwrapOption(false).ToJsonSerializerOptions()
+    let codec =
+        FunctionalPersistenceCodec.CreateFSharpJson("nested-options-v2", options)
+            .WithReadCodec(FunctionalPersistenceCodec.FSharpJson)
+
+    for value in [ None; Some None; Some(Some 42) ] do
+        let bytes = FunctionalPersistenceEncoding.encode codec binary value
+        let decoded = FunctionalPersistenceEncoding.decode<int option option> codec binary codec.Id bytes
+        Assert.Equal<int option option>(value, decoded)
+
+    let historical = FunctionalPersistenceEncoding.decode<int option option> codec binary "fsharp-json-v1" (Encoding.UTF8.GetBytes "42")
+    Assert.Equal<int option option>(Some(Some 42), historical)
+
+[<Fact>]
 let ``provider-wide FSharp JSON serializer round-trips records unions options and maps`` () =
     let serializer = FSharpJsonGrainStorageSerializer() :> IGrainStorageSerializer
     let encoded = serializer.Serialize payload
@@ -346,6 +363,20 @@ let ``typed schema pipeline upcasts legacy payloads step by step`` () =
                   Currency = "USD"
                   Source = Some "legacy" }
         @>
+
+[<Fact>]
+let ``historical JSON upcasters preserve 5.1.0 normalization between steps`` () =
+    let services, binary = binaryCodec ()
+    use _provider = services
+    let json = FunctionalPersistenceCodec.FSharpJson
+    let historical = Encoding.UTF8.GetBytes "42"
+    let v1 =
+        FunctionalSchema.current<int> 0
+        |> FunctionalSchema.upcaster (fun _ -> Some (None: int option))
+    let v2 = v1 |> FunctionalSchema.upcaster (function None -> 0 | Some _ -> 1)
+    // In 5.1.0 the v1 value becomes JSON null before the next step.
+    Assert.Equal<int option option>(None, v1.Decode(json, binary, 0, json.Id, historical))
+    Assert.Equal(0, v2.Decode(json, binary, 0, json.Id, historical))
 
 [<Fact>]
 let ``reader-first bridge supports rollout and marks the safe rollback boundary`` () =

@@ -450,6 +450,56 @@ type internal FunctionalPersistentStateFacade<'State>
             scope.EnsureMutable(descriptor, "ClearStateAsync(CancellationToken)")
             inner.ClearStateAsync cancellationToken
 
+type internal IFunctionalRehydratedFacet =
+    abstract WasRehydrated: bool
+
+/// Delegate to the stock holder, observing its actual typed lookup. A migration callback
+/// alone is not evidence of restoration: a new facet or a failed decode falls back to storage.
+[<AbstractClass>]
+type internal FunctionalFacetMigration<'Stored>(inner: IPersistentState<'Stored>) =
+    let mutable restored = false
+
+    abstract BeforeDehydrate: unit -> unit
+    default _.BeforeDehydrate() = ()
+    abstract AfterRehydrate: unit -> unit
+    default _.AfterRehydrate() = ()
+
+    member this.AttachMigration(context: IGrainContext) =
+        match inner with
+        | :? IGrainMigrationParticipant as native when not (isNull (box context)) ->
+            context.ObservableLifecycle.RemoveMigrationParticipant native
+            context.ObservableLifecycle.AddMigrationParticipant(this :> IGrainMigrationParticipant)
+        | _ -> ()
+
+    interface IFunctionalRehydratedFacet with
+        member _.WasRehydrated = restored
+
+    interface IGrainMigrationParticipant with
+        member this.OnDehydrate(context) =
+            match inner with
+            | :? IGrainMigrationParticipant as native ->
+                this.BeforeDehydrate()
+                native.OnDehydrate context
+            | _ -> ()
+
+        member this.OnRehydrate(context) =
+            restored <- false
+            try
+                match inner with
+                | :? IGrainMigrationParticipant as native ->
+                    native.OnRehydrate
+                        { new IRehydrationContext with
+                            member _.Keys = context.Keys
+                            member _.TryGetBytes(key, value) = context.TryGetBytes(key, &value)
+                            member _.TryGetValue<'T>(key, value: byref<'T>) =
+                                let found = context.TryGetValue<'T>(key, &value)
+                                if found && box value :? Orleans.GrainState<'Stored> then
+                                    restored <- true
+                                found }
+                | _ -> ()
+            finally
+                this.AfterRehydrate()
+
 /// <summary>
 /// An exact <c>IPersistentState&lt;'State&gt;</c> view over the runtime's codec-tagged storage
 /// envelope. Orleans still owns lifecycle loading, e-tags, writes, clears, and cancellation;
@@ -463,6 +513,7 @@ type internal FunctionalEncodedPersistentState<'State>
         orleansCodec: IFunctionalPayloadCodec,
         schema: FunctionalSchema<'State> option
     ) =
+    inherit FunctionalFacetMigration<FunctionalPersistenceEnvelope>(inner)
 
     let decode () =
         let envelope = inner.State
@@ -556,37 +607,8 @@ type internal FunctionalEncodedPersistentState<'State>
             invalidate ()
         }
 
-    /// <summary>
-    /// Replace only the native holder's migration participant, retaining its SetupState lifecycle
-    /// subscription. Delegating through one participant makes refresh-before-dehydrate explicit
-    /// instead of depending on registration/iteration order between two participants.
-    /// </summary>
-    member this.AttachMigration(context: IGrainContext) =
-        match inner with
-        | :? IGrainMigrationParticipant as native when not (isNull (box context)) ->
-            context.ObservableLifecycle.RemoveMigrationParticipant native
-            context.ObservableLifecycle.AddMigrationParticipant(this :> IGrainMigrationParticipant)
-        | _ -> ()
-
-    interface IGrainMigrationParticipant with
-        member _.OnDehydrate(context) =
-            match inner with
-            | :? IGrainMigrationParticipant as native ->
-                // This updates memory only. Native migration transfers the refreshed envelope
-                // together with its original ETag/RecordExists; it must not write storage.
-                setState (getState ())
-                native.OnDehydrate context
-            | _ -> ()
-
-        member _.OnRehydrate(context) =
-            try
-                match inner with
-                | :? IGrainMigrationParticipant as native -> native.OnRehydrate context
-                | _ -> ()
-            finally
-                // Native rehydration precedes SetupState and may still fall back to loading
-                // storage. Decode lazily once that lifecycle has established the native value.
-                invalidate ()
+    override _.BeforeDehydrate() = setState (getState ())
+    override _.AfterRehydrate() = invalidate ()
 
     interface IPersistentState<'State>
 
@@ -618,6 +640,7 @@ type internal FunctionalEncodedPersistentState<'State>
 [<Sealed>]
 type internal FunctionalDirectPersistentState<'State>
     (inner: IPersistentState<'State>, selectedCodec: FunctionalPersistenceCodec, orleansCodec: IFunctionalPayloadCodec) =
+    inherit FunctionalFacetMigration<'State>(inner)
 
     let mutable validated = false
     let mutable validatedValue: obj = null
@@ -748,11 +771,11 @@ module internal FunctionalFacet =
             fun selectedCodec orleansCodec factory context ->
                 match selectedCodec.Kind, reference.Schema with
                 | FunctionalPersistenceCodecKind.OrleansBinary, None ->
-                    box (
+                    let direct =
                         FunctionalDirectPersistentState<'StoredState>(
                             factory.Create<'StoredState>(context, configuration), selectedCodec, orleansCodec)
-                        :> IPersistentState<'StoredState>
-                    )
+                    direct.AttachMigration context
+                    box (direct :> IPersistentState<'StoredState>)
                 | _ ->
                     let inner = factory.Create<FunctionalPersistenceEnvelope>(context, configuration)
 
