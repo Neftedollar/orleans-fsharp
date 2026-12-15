@@ -287,17 +287,19 @@ type internal FunctionalGrainTargetBase(grainContext: IGrainContext, grainRuntim
     /// what makes "timer disposal" a distinct, independently observable stage of deactivation
     /// ordering rather than an implementation detail invisible outside this type.
     /// </summary>
+    /// <param name="snapshot">The timers owned by the activation.</param>
     /// <param name="onError">Called for each timer whose <c>Dispose</c> throws, with the caught exception.</param>
-    member private this.DisposeTimers(onError: exn -> unit) =
-        let snapshot = lock timersGate (fun () -> timers.ToArray())
-
+    /// <param name="onDisposed">Receives the number of attempted disposals after the sweep.</param>
+    static member internal DisposeTimers(snapshot: IGrainTimer[], onError: exn -> unit, onDisposed: int -> unit) =
         for timer in snapshot do
             try
                 timer.Dispose()
             with error ->
-                onError error
+                // A broken logging provider must not prevent subsequent handles being released.
+                try onError error
+                with _ -> ()
 
-        this.OnTimersDisposed snapshot.Length
+        onDisposed snapshot.Length
 
     /// <summary>
     /// Observes a timer-disposal failure. Set once by the activator right after construction, so
@@ -409,4 +411,5 @@ type internal FunctionalGrainTargetBase(grainContext: IGrainContext, grainRuntim
                 try
                     this.OnDisposing()
                 finally
-                    this.DisposeTimers(this.OnTimerDisposalError)
+                    let snapshot = lock timersGate (fun () -> timers.ToArray())
+                    FunctionalGrainTargetBase.DisposeTimers(snapshot, this.OnTimerDisposalError, this.OnTimersDisposed)

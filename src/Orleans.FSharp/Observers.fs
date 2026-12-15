@@ -2,6 +2,7 @@ namespace Orleans.FSharp
 
 open System
 open System.Collections.Generic
+open System.Threading
 open System.Threading.Tasks
 open Orleans
 
@@ -48,14 +49,20 @@ module Observer =
     /// <returns>An <c>IDisposable</c> that deletes the observer reference when disposed.</returns>
     let subscribe<'T when 'T :> IGrainObserver> (factory: IGrainFactory) (observer: 'T) : IDisposable =
         let observerRef = createRef<'T> factory observer
-        let mutable disposed = false
+        // Orleans keeps only a weak reference to the local target.
+        let mutable target = Some observer
 
         { new IDisposable with
             member _.Dispose() =
-                if not disposed then
-                    disposed <- true
-                    deleteRef<'T> factory observerRef
+                match Interlocked.Exchange(&target, None) with
+                | Some local ->
+                    try deleteRef<'T> factory observerRef
+                    finally GC.KeepAlive(local)
+                | None -> ()
         }
+
+[<ReferenceEquality>]
+type private ObserverRegistration = { LastSeen: DateTime }
 
 /// <summary>
 /// F# wrapper over a subscription management pattern for grain-side observer management.
@@ -66,7 +73,7 @@ module Observer =
 type FSharpObserverManager<'T when 'T :> IGrainObserver and 'T : equality>(expiryDuration: TimeSpan) =
 
     /// <summary>Internal storage mapping observer to its last-seen timestamp.</summary>
-    let subscriptions = Dictionary<'T, DateTime>()
+    let subscriptions = Dictionary<'T, ObserverRegistration>()
 
     /// <summary>
     /// Removes all subscriptions that have not been renewed within the expiry duration.
@@ -76,7 +83,7 @@ type FSharpObserverManager<'T when 'T :> IGrainObserver and 'T : equality>(expir
         let now = DateTime.UtcNow
         let expired =
             subscriptions
-            |> Seq.filter (fun kvp -> now - kvp.Value > expiryDuration)
+            |> Seq.filter (fun kvp -> now - kvp.Value.LastSeen > expiryDuration)
             |> Seq.map (fun kvp -> kvp.Key)
             |> Seq.toList
 
@@ -89,7 +96,7 @@ type FSharpObserverManager<'T when 'T :> IGrainObserver and 'T : equality>(expir
     /// </summary>
     /// <param name="observer">The observer reference to subscribe.</param>
     member _.Subscribe(observer: 'T) : unit =
-        subscriptions.[observer] <- DateTime.UtcNow
+        subscriptions.[observer] <- { LastSeen = DateTime.UtcNow }
 
     /// <summary>
     /// Unsubscribes an observer, immediately removing it from the subscription list.
@@ -112,23 +119,26 @@ type FSharpObserverManager<'T when 'T :> IGrainObserver and 'T : equality>(expir
         task {
             clearExpired ()
 
-            let observers = subscriptions.Keys |> Seq.toList
+            let observers = subscriptions |> Seq.toList
             let notifyTimeout = TimeSpan.FromSeconds(5.0)
 
-            for observer in observers do
-                try
-                    let notifyTask = action observer :> Task
-                    let! completed = Task.WhenAny(notifyTask, Task.Delay(notifyTimeout))
-
-                    if not (obj.ReferenceEquals(completed, notifyTask)) then
-                        // Timed out -- observer is unreachable
+            for KeyValue(observer, lease) in observers do
+                // Observe the callback even if its fault arrives after the timeout.
+                let delivery = task {
+                    try
+                        do! action observer
+                        return true
+                    with _ -> return false
+                }
+                let! delivered = task {
+                    try return! delivery.WaitAsync(notifyTimeout)
+                    with :? TimeoutException -> return false
+                }
+                if not delivered then
+                    match subscriptions.TryGetValue observer with
+                    | true, current when obj.ReferenceEquals(current, lease) ->
                         subscriptions.Remove(observer) |> ignore
-                    elif notifyTask.IsFaulted then
-                        subscriptions.Remove(observer) |> ignore
-                with
-                | _ ->
-                    // Observer is unreachable or failed -- remove it gracefully
-                    subscriptions.Remove(observer) |> ignore
+                    | _ -> () // Already unsubscribed or renewed during delivery.
         }
 
     /// <summary>

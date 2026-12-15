@@ -319,6 +319,29 @@ let private handleOver<'Brand, 'Api>
     FunctionalObserverHandle<'Brand, 'Api>(observerType, version, target, payloadCodec services, null)
 
 [<Fact>]
+let ``a failed old send cannot evict a refreshed observer`` () =
+    task {
+        use services = buildServices true None
+        let manager = FunctionalObserverManager<RoomObserver, RoomObserverApi>(TimeSpan.FromHours 1.)
+        let gate = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let target = { new IFunctionalObserverTarget with member _.DispatchAsync _ = gate.Task :> Task }
+        let handle = handleOver services "chat.room.observer" 1 target
+        manager.Subscribe handle
+        let sending = manager.Notify (_.onMessage) { author = "a"; text = "message" }
+        manager.Subscribe handle
+        gate.SetException(InvalidOperationException())
+        do! sending
+        Assert.Equal(1, manager.Count)
+    }
+
+[<Fact>]
+let ``the maximum valid expiry does not underflow during a sweep`` () =
+    use services = buildServices true None
+    let manager = FunctionalObserverManager<RoomObserver, RoomObserverApi>(TimeSpan.MaxValue)
+    manager.Subscribe(handleOver services "chat.room.observer" 1 (RecordingTarget()))
+    Assert.Equal(1, manager.Count)
+
+[<Fact>]
 let ``a notifier-based push performs no reflection, selector evaluation, or generic closing`` () =
     let services = buildServices true None
     let target = RecordingTarget()

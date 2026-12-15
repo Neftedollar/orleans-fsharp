@@ -301,6 +301,27 @@ let private createTarget (definition: FunctionalHostedDefinition) (key: string) 
 let private payloadCodec (context: StubGrainContext) =
     (context :> IGrainContext).ActivationServices.GetRequiredService<FunctionalPayloadCodec>()
 
+[<Fact>]
+let ``all timer handles are released even when reporting a disposal error fails`` () =
+    let attempted = ResizeArray<int>()
+    let timer index =
+        { new IGrainTimer with
+            member _.Change(_, _) = ()
+            member _.Dispose() =
+                attempted.Add index
+                if index = 1 then invalidOp "timer" }
+    let mutable reported = false
+    let mutable total = 0
+    FunctionalGrainTargetBase.DisposeTimers(
+        [| timer 1; timer 2 |],
+        (fun _ ->
+            reported <- true
+            invalidOp "logger"),
+        (fun count -> total <- count))
+    Assert.True reported
+    Assert.Equal<int list>([ 1; 2 ], List.ofSeq attempted)
+    Assert.Equal(2, total)
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Registry
 // ──────────────────────────────────────────────────────────────────────────────

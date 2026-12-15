@@ -261,6 +261,36 @@ let ``a compound codec rejects a key without an extension`` () =
 
     test <@ error.Message.Contains "carries no key extension" @>
 
+[<Fact>]
+let ``compound codecs reject extensions whose UTF-8 encoding collapses distinct keys`` () =
+    test <@ loneSurrogate <> otherLoneSurrogate @>
+    let firstGuid = GrainIdKeyExtensions.CreateGuidKey(sampleGuid, loneSurrogate)
+    let secondGuid = GrainIdKeyExtensions.CreateGuidKey(sampleGuid, otherLoneSurrogate)
+    let firstInt64 = GrainIdKeyExtensions.CreateIntegerKey(42L, loneSurrogate)
+    let secondInt64 = GrainIdKeyExtensions.CreateIntegerKey(42L, otherLoneSurrogate)
+    test <@ firstGuid = secondGuid @>
+    test <@ firstInt64 = secondInt64 @>
+
+    let mappedGuid = KeyCodecs.guidCompoundKeyMapped id (fun value extension -> value, extension)
+    let mappedInt64 = KeyCodecs.int64CompoundKeyMapped id (fun value extension -> value, extension)
+
+    for extension in [ loneSurrogate; otherLoneSurrogate; String [| char 0xDC00 |] ] do
+        for encode in
+            [ (fun () -> KeyCodecs.guidCompoundKey.EncodeKey(sampleGuid, extension))
+              (fun () -> KeyCodecs.int64CompoundKey.EncodeKey(42L, extension))
+              (fun () -> mappedGuid.EncodeKey(sampleGuid, extension))
+              (fun () -> mappedInt64.EncodeKey(42L, extension)) ] do
+            let error = throws (fun () -> encode () |> ignore)
+            test <@ error.Message.Contains "not well-formed UTF-8" @>
+
+[<Fact>]
+let ``compound codecs preserve valid Unicode and separator extensions`` () =
+    for extension in [ "tenant"; "комната"; "😀"; "a+b"; "�" ] do
+        let guidKey = sampleGuid, extension
+        let int64Key = 42L, extension
+        test <@ KeyCodecs.guidCompoundKey.DecodeKey(grainIdOf (KeyCodecs.guidCompoundKey.EncodeKey guidKey)) = guidKey @>
+        test <@ KeyCodecs.int64CompoundKey.DecodeKey(grainIdOf (KeyCodecs.int64CompoundKey.EncodeKey int64Key)) = int64Key @>
+
 [<Property>]
 let ``the Guid compound codec round-trips any Guid and significant extension``
     (value: Guid)
@@ -269,6 +299,7 @@ let ``the Guid compound codec round-trips any Guid and significant extension``
     let text = extension.Get.Replace("\000", "x")
 
     String.IsNullOrWhiteSpace text
+    || not (roundTripsUtf8 text)
     || KeyCodecs.guidCompoundKey.DecodeKey(grainIdOf (KeyCodecs.guidCompoundKey.EncodeKey(value, text))) = (value, text)
 
 [<Property>]
@@ -279,6 +310,7 @@ let ``the int64 compound codec round-trips any integer and significant extension
     let text = extension.Get.Replace("\000", "x")
 
     String.IsNullOrWhiteSpace text
+    || not (roundTripsUtf8 text)
     || KeyCodecs.int64CompoundKey.DecodeKey(grainIdOf (KeyCodecs.int64CompoundKey.EncodeKey(value, text))) = (value, text)
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -339,7 +371,7 @@ let ``mapped int64 codec round-trips the domain key`` (value: int64) =
 let ``mapped compound codec round-trips the domain key`` (tenant: Guid) (item: NonWhiteSpaceString) =
     let text = item.Get.Replace("\000", "x")
 
-    if String.IsNullOrWhiteSpace text then
+    if String.IsNullOrWhiteSpace text || not (roundTripsUtf8 text) then
         true
     else
         let key = { tenant = tenant; item = text }

@@ -547,6 +547,11 @@ module FunctionalObserver =
                 // collected. The reference is dead either way, which is what was asked for.
                 ()
 
+[<ReferenceEquality>]
+type private ObserverLease<'Brand, 'Api> =
+    { Handle: FunctionalObserverHandle<'Brand, 'Api>
+      Seen: DateTimeOffset }
+
 /// <summary>
 /// A fan-out set of observer handles with time-based liveness, the functional runtime's
 /// equivalent of <c>FSharpObserverManager</c>.
@@ -572,7 +577,7 @@ module FunctionalObserver =
 type FunctionalObserverManager<'Brand, 'Api>(expiry: TimeSpan) =
 
     let entries =
-        ConcurrentDictionary<IFunctionalObserverTarget, FunctionalObserverHandle<'Brand, 'Api> * DateTimeOffset ref>()
+        ConcurrentDictionary<IFunctionalObserverTarget, ObserverLease<'Brand, 'Api>>()
 
     do
         if expiry <= TimeSpan.Zero then
@@ -599,10 +604,8 @@ type FunctionalObserverManager<'Brand, 'Api>(expiry: TimeSpan) =
 
         entries.AddOrUpdate(
             handle.Target,
-            (fun _ -> handle, ref now),
-            (fun _ (existing, seen) ->
-                seen.Value <- now
-                existing, seen)
+            (fun _ -> { Handle = handle; Seen = now }),
+            (fun _ existing -> { existing with Seen = now })
         )
         |> ignore
 
@@ -616,13 +619,11 @@ type FunctionalObserverManager<'Brand, 'Api>(expiry: TimeSpan) =
 
     /// <summary>Drop every subscription whose last refresh is older than the expiry.</summary>
     member _.RemoveExpired() =
-        let deadline = DateTimeOffset.UtcNow - expiry
+        let now = DateTimeOffset.UtcNow
 
         for pair in entries do
-            let _, seen = pair.Value
-
-            if seen.Value < deadline then
-                entries.TryRemove pair.Key |> ignore
+            if now - pair.Value.Seen > expiry then
+                entries.TryRemove(pair) |> ignore
 
     /// <summary>Forget every subscription.</summary>
     member _.Clear() = entries.Clear()
@@ -662,7 +663,7 @@ type FunctionalObserverManager<'Brand, 'Api>(expiry: TimeSpan) =
             match entries |> Seq.tryHead with
             | None -> ()
             | Some pair ->
-                let sample, _ = pair.Value
+                let sample = pair.Value.Handle
                 let payload = sample.Codec.Serialize<'Msg> message
 
                 PayloadLimit.ensure
@@ -673,7 +674,7 @@ type FunctionalObserverManager<'Brand, 'Api>(expiry: TimeSpan) =
                     sample.Codec.MaxPayloadBytes
 
                 for pair in entries do
-                    let handle, _ = pair.Value
+                    let handle = pair.Value.Handle
 
                     let token =
                         ProtocolToken.notify handle.ObserverType handle.ContractVersion operationId
@@ -691,7 +692,8 @@ type FunctionalObserverManager<'Brand, 'Api>(expiry: TimeSpan) =
                         do! handle.Target.DispatchAsync envelope
                     with _ ->
                         // A send that the local path refuses means the object reference is gone.
-                        entries.TryRemove pair.Key |> ignore
+                        // A refresh while the send was pending owns a new lease.
+                        entries.TryRemove(pair) |> ignore
         }
 
 /// <summary>Auto-opened entry point for the <c>observerContract</c> computation expression.</summary>
