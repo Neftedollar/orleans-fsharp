@@ -22,8 +22,8 @@ module FsCheckHelpers =
         Arb.fromGen gen
 
     /// <summary>
-    /// Property helper: verifies that a state invariant holds after applying all commands
-    /// to an initial state using a given transition function.
+    /// Checks the invariant on the initial state and after each command, stopping at the
+    /// first violation even if a later command would repair it.
     /// </summary>
     /// <param name="initial">The initial state before any commands are applied.</param>
     /// <param name="apply">The state transition function that applies a command to a state.</param>
@@ -31,12 +31,11 @@ module FsCheckHelpers =
     /// <param name="commands">The list of commands to apply.</param>
     /// <typeparam name="'State">The state type.</typeparam>
     /// <typeparam name="'Command">The command type.</typeparam>
-    /// <returns>True if the invariant holds after all commands are applied.</returns>
+    /// <returns>True if the invariant holds throughout the sequence.</returns>
     let stateMachineProperty<'State, 'Command>
         (initial: 'State)
         (apply: 'State -> 'Command -> 'State)
         (invariant: 'State -> bool)
         (commands: 'Command list)
         : bool =
-        let finalState = commands |> List.fold apply initial
-        invariant finalState
+        commands |> Seq.scan apply initial |> Seq.forall invariant

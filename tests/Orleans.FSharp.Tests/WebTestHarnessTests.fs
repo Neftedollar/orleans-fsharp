@@ -6,6 +6,7 @@ open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Logging
 open Orleans
 open Orleans.FSharp
 open Orleans.FSharp.Testing
@@ -82,6 +83,112 @@ let ``createWithMockFactory supports fluent GrainMock registration`` () =
     }
 
 #warnon "44"
+[<Fact>]
+let ``web log capture preserves configured providers and their filters`` () =
+    task {
+        let external = CapturingLogger("WebHarnessProbe")
+        let configure (builder: IWebHostBuilder) =
+            builder.ConfigureLogging(fun logging ->
+                logging.SetMinimumLevel(LogLevel.Information) |> ignore
+                logging.AddProvider(
+                    { new ILoggerProvider with
+                        member _.CreateLogger(_) = external :> ILogger
+                        member _.Dispose() = () })
+                |> ignore)
+            |> ignore
+
+            builder.Configure(fun app ->
+                app.Run(fun ctx ->
+                    let logger = ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("WebHarnessProbe")
+                    logger.LogInformation("web-marker")
+                    logger.LogTrace("capture-only-marker")
+                    ctx.Response.WriteAsync("ok")))
+            |> ignore
+
+        let! harness = WebTestHarness.createWithMockFactory id configure
+        use client = harness.HttpClient
+        let! result = client.GetStringAsync("/")
+        Assert.Equal("ok", result)
+        let entries = WebTestHarness.captureUnitLogs harness
+        Assert.Single(entries |> List.filter (fun entry -> entry.Template = "web-marker")) |> ignore
+        Assert.Contains(entries, fun entry -> entry.Template = "capture-only-marker")
+        Assert.Contains(external.Entries, fun entry -> entry.Template = "web-marker")
+        Assert.DoesNotContain(external.Entries, fun entry -> entry.Template = "capture-only-marker")
+    }
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``web log capture preserves a custom factory and its disposal ownership`` (asInstance: bool) =
+    task {
+        let sink = CapturingLogger("CustomFactoryProbe")
+        use original = LoggerFactory.Create(fun logging ->
+            logging.SetMinimumLevel(LogLevel.Information) |> ignore
+            logging.AddProvider(
+                { new ILoggerProvider with
+                    member _.CreateLogger(_) = sink :> ILogger
+                    member _.Dispose() = () })
+            |> ignore)
+        let mutable disposed = 0
+        let factory =
+            { new ILoggerFactory with
+                member _.CreateLogger(category) = original.CreateLogger(category)
+                member _.AddProvider(provider) = original.AddProvider(provider)
+                member _.Dispose() = disposed <- disposed + 1 }
+
+        let configure (builder: IWebHostBuilder) =
+            builder.ConfigureServices(fun services ->
+                if asInstance then services.AddSingleton<ILoggerFactory>(factory) |> ignore
+                else services.AddSingleton<ILoggerFactory>(fun _ -> factory) |> ignore)
+            |> ignore
+
+            builder.Configure(fun app ->
+                app.Run(fun ctx ->
+                    let logger = ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CustomFactoryProbe")
+                    logger.LogInformation("custom-factory-marker")
+                    logger.LogTrace("custom-capture-only-marker")
+                    ctx.Response.WriteAsync("ok")))
+            |> ignore
+
+        let! harness = WebTestHarness.createWithMockFactory id configure
+        let marker entries = entries |> List.filter (fun entry -> entry.Template = "custom-factory-marker")
+        try
+            let! result = harness.HttpClient.GetStringAsync("/")
+            Assert.Equal("ok", result)
+            let captured = WebTestHarness.captureUnitLogs harness
+            Assert.Single(marker captured) |> ignore
+            Assert.Single(marker sink.Entries) |> ignore
+            Assert.Contains(captured, fun entry -> entry.Template = "custom-capture-only-marker")
+            Assert.DoesNotContain(sink.Entries, fun entry -> entry.Template = "custom-capture-only-marker")
+        finally
+            harness.HttpClient.Dispose()
+
+        Assert.Equal((if asInstance then 0 else 1), disposed)
+    }
+
+[<Fact>]
+let ``disposing the web harness disposes services owned by the test server exactly once`` () =
+    task {
+        let mutable disposed = 0
+        let configure (builder: IWebHostBuilder) =
+            builder.ConfigureServices(fun services ->
+                services.AddSingleton<IDisposable>(fun _ ->
+                    { new IDisposable with
+                        member _.Dispose() = disposed <- disposed + 1 })
+                |> ignore)
+            |> ignore
+            builder.Configure(fun app ->
+                app.ApplicationServices.GetRequiredService<IDisposable>() |> ignore
+                app.Run(fun _ -> Task.CompletedTask))
+            |> ignore
+
+        let! harness = WebTestHarness.createWithMockFactory id configure
+        Assert.Equal(0, disposed)
+        do! WebTestHarness.disposeUnit harness
+        do! WebTestHarness.disposeUnit harness
+        Assert.Equal(1, disposed)
+    }
+
 [<Fact>]
 let ``createWithFactory fails fast when configureWeb already registers IGrainFactory`` () =
     task {

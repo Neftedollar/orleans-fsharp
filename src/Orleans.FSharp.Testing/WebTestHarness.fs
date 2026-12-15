@@ -6,39 +6,21 @@ open System.Threading.Tasks
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.TestHost
 open Microsoft.Extensions.DependencyInjection
-open Microsoft.Extensions.Logging
 open Orleans
 open Orleans.Hosting
 open Orleans.TestingHost
 open Orleans.FSharp
 
-// ── Internal: ref-cell-based configurator for passing state into TestCluster ──
+// Keep the public harness records unchanged. The client owns the handler, which
+// in turn owns the web host and its service provider.
+type private ServerHandler(server: TestServer) =
+    inherit DelegatingHandler(server.CreateHandler())
 
-/// <summary>
-/// Silo configurator that applies the config action and log factory most recently passed to
-/// <see cref="SetState"/>, since Orleans instantiates this type with no way to pass them directly.
-/// </summary>
-type private WebHarnessSiloConfigurator() =
-    static let mutable _state: (ISiloBuilder -> unit) option * CapturingLoggerFactory option = (None, None)
-
-    /// <summary>Sets the config action and log factory the next-built silo will use.</summary>
-    /// <param name="cfg">The caller's silo configuration action, or None.</param>
-    /// <param name="lf">The shared capturing log factory, or None.</param>
-    static member SetState(cfg, lf) = _state <- (cfg, lf)
-
-    interface ISiloConfigurator with
-        /// <summary>Adds default in-memory storage and streams, then applies the captured config action and log factory.</summary>
-        /// <param name="siloBuilder">The silo builder to configure.</param>
-        member _.Configure(siloBuilder: ISiloBuilder) =
-            siloBuilder.AddMemoryGrainStorageAsDefault() |> ignore
-            siloBuilder.AddMemoryGrainStorage("Default") |> ignore
-            siloBuilder.AddMemoryStreams("StreamProvider") |> ignore
-            siloBuilder.AddMemoryGrainStorage("PubSubStore") |> ignore
-            match _state with
-            | (Some cfg, Some lf) ->
-                cfg siloBuilder
-                siloBuilder.Services.AddSingleton<Microsoft.Extensions.Logging.ILoggerFactory>(lf) |> ignore
-            | _ -> ()
+    override this.Dispose(disposing) =
+        try
+            base.Dispose(disposing)
+        finally
+            if disposing then server.Dispose()
 
 /// <summary>
 /// A test harness that combines an Orleans TestCluster with an ASP.NET Core TestServer.
@@ -95,13 +77,13 @@ module WebTestHarness =
     // exposes no non-obsolete way to build a TestServer from an IWebHostBuilder, so the two call
     // sites below are bracketed rather than file-wide suppressed.
 #nowarn "44"
-    /// <summary>Builds an ASP.NET Core <see cref="TestServer"/>, rejecting a caller-supplied <see cref="IGrainFactory"/> registration.</summary>
+    /// <summary>Builds a client that owns its ASP.NET Core <see cref="TestServer"/>.</summary>
     /// <param name="configureWeb">The caller's web host configuration action.</param>
     /// <param name="configureRequiredServices">Registers the services this harness owns (grain factory, log factory, etc.).</param>
-    let private buildTestServer
+    let private buildClient
         (configureWeb: IWebHostBuilder -> unit)
         (configureRequiredServices: IServiceCollection -> unit)
-        : TestServer =
+        : HttpClient =
         let webHostBuilder =
             WebHostBuilder()
                 .UseEnvironment("Testing")
@@ -113,7 +95,12 @@ module WebTestHarness =
             configureRequiredServices services)
         |> ignore
 
-        new TestServer(webHostBuilder)
+        let server = new TestServer(webHostBuilder)
+        try
+            new HttpClient(new ServerHandler(server), BaseAddress = server.BaseAddress, Timeout = TimeSpan.FromSeconds 200.)
+        with _ ->
+            try server.Dispose() with _ -> ()
+            reraise ()
 #warnon "44"
 
     /// <summary>
@@ -127,37 +114,27 @@ module WebTestHarness =
         (configureWeb: IWebHostBuilder -> unit)
         : Task<WebTestHarness> =
         task {
-            let logFactory = new CapturingLoggerFactory()
+            let! harness =
+                TestHarness.deploy (fun silo ->
+                    TestHarness.configureDefaults silo
+                    configureSilo silo)
 
-            // Set the shared state for the silo configurator
-            WebHarnessSiloConfigurator.SetState(Some configureSilo, Some logFactory)
+            try
+                let client =
+                    buildClient configureWeb (fun services ->
+                        services.AddSingleton(harness.Client) |> ignore
+                        services.AddSingleton<IGrainFactory>(harness.Client) |> ignore
+                        LogCapture.addToWeb services harness.LogFactory)
 
-            // ── 1. Build and deploy Orleans TestCluster ──
-            let clusterBuilder = TestClusterBuilder()
-            clusterBuilder.Options.InitialSilosCount <- 1s
-            clusterBuilder.AddSiloBuilderConfigurator<WebHarnessSiloConfigurator>() |> ignore
-
-            let cluster = clusterBuilder.Build()
-            do! cluster.DeployAsync()
-
-            // ── 2. Build ASP.NET Core TestServer connected to the cluster ──
-            let testServer =
-                buildTestServer
-                    configureWeb
-                    (fun services ->
-                        services.AddSingleton(cluster.Client) |> ignore
-                        services.AddSingleton<IGrainFactory>(cluster.Client) |> ignore
-                        services.AddSingleton<ILoggerFactory>(logFactory) |> ignore)
-
-            let httpClient = testServer.CreateClient()
-
-            return
-                {
-                    Cluster = cluster
-                    Client = cluster.Client
-                    HttpClient = httpClient
-                    LogFactory = logFactory
-                }
+                return
+                    { Cluster = harness.Cluster
+                      Client = harness.Client
+                      HttpClient = client
+                      LogFactory = harness.LogFactory }
+            with error ->
+                // A cleanup failure must not replace the original setup failure.
+                try do! TestHarness.dispose harness with _ -> ()
+                return! Task.FromException<WebTestHarness>(error)
         }
 
     /// <summary>
@@ -183,14 +160,12 @@ module WebTestHarness =
         task {
             let logFactory = new CapturingLoggerFactory()
 
-            let testServer =
-                buildTestServer
+            let httpClient =
+                buildClient
                     configureWeb
                     (fun services ->
                         services.AddSingleton<IGrainFactory>(grainFactory) |> ignore
-                        services.AddSingleton<ILoggerFactory>(logFactory) |> ignore)
-
-            let httpClient = testServer.CreateClient()
+                        LogCapture.addToWeb services logFactory)
 
             return
                 {
@@ -248,11 +223,13 @@ module WebTestHarness =
     /// <param name="harness">The web test harness to dispose.</param>
     let dispose (harness: WebTestHarness) : Task<unit> =
         task {
-            if not (isNull (box harness.HttpClient)) then
-                harness.HttpClient.Dispose()
-            if not (isNull (box harness.Cluster)) then
-                do! harness.Cluster.StopAllSilosAsync()
-                harness.Cluster.Dispose()
+            try
+                if not (isNull harness.HttpClient) then
+                    harness.HttpClient.Dispose()
+            with error ->
+                try do! TestHarness.stopCluster harness.Cluster with _ -> ()
+                do! Task.FromException(error)
+            do! TestHarness.stopCluster harness.Cluster
         }
 
     /// <summary>
