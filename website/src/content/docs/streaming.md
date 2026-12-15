@@ -94,7 +94,7 @@ Use first-class terminal callbacks when error and completion are part of the con
 
 ```fsharp
 let handlers =
-    StreamHandlers.create (fun event -> processEvent event)
+    StreamHandlers.create processEvent
     |> StreamHandlers.withError (fun error -> recordFailure error)
     |> StreamHandlers.withCompletion (fun () -> markComplete ())
 
@@ -138,16 +138,11 @@ Convert a stream to a `TaskSeq<'T>` for pull-based consumption with backpressure
 
 ```fsharp
 open FSharp.Control
+open System.Threading.Tasks
 open Orleans.FSharp.Streaming
 
-let consume stream =
-    task {
-        let events = Stream.asTaskSeq stream
-
-        // Process events as they arrive.
-        for event in events do
-            do! processEvent event
-    }
+let consume stream (processEvent: 'T -> Task<unit>) =
+    Stream.asTaskSeq stream |> TaskSeq.iterAsync processEvent
 ```
 
 Internally, `asTaskSeq` uses a bounded `Channel` with capacity 1000 and
@@ -164,15 +159,16 @@ When a pull-based consumer also owns a durable checkpoint, keep the provider cur
 item instead of dropping it:
 
 ```fsharp
-let consumeWithCheckpoints stream =
-    task {
-        for (event, token) in Stream.asTaskSeqWithToken stream do
+let consumeWithCheckpoints stream (processEvent: 'T -> Task<unit>) saveCheckpoint =
+    Stream.asTaskSeqWithToken stream
+    |> TaskSeq.iterAsync (fun (event, token) ->
+        task {
             do! processEvent event
 
             match token with
             | Some cursor -> do! saveCheckpoint cursor
             | None -> () // The selected provider does not expose cursors.
-    }
+        })
 ```
 
 `asTaskSeqWithToken` has the same bounded-channel, lazy-subscription, cancellation, and disposal
@@ -185,11 +181,12 @@ behavior as `asTaskSeq`. A checkpoint must be persisted only after its correspon
 Subscribe from a specific sequence token to resume processing from a checkpoint:
 
 ```fsharp
-let! subscription =
-    Stream.subscribeFrom stream savedToken (fun event ->
-        task {
-            processEvent event
-        })
+open System.Threading.Tasks
+open Orleans.Streams
+open Orleans.FSharp.Streaming
+
+let subscribeFromCheckpoint stream savedToken (processEvent: 'T -> Task<unit>) =
+    Stream.subscribeFrom stream savedToken processEvent
 ```
 
 This works on any rewindable stream provider — Orleans' in-memory streams and Event Hubs both
@@ -197,43 +194,42 @@ are; a non-rewindable provider rejects the token.
 
 ### Getting the cursor to save
 
-`subscribeWithToken` is the subscribe whose handler receives each event's own sequence token —
-that token *is* the checkpoint:
+`subscribeWithToken` gives the handler each event's own sequence token. Await processing before
+persisting that token as the checkpoint; if processing fails or no token is supplied, leave the
+checkpoint unchanged:
 
 ```fsharp
-let mutable checkpoint : StreamSequenceToken option = None
+let checkpointHandler (processEvent: 'T -> Task<unit>)
+    (saveCheckpoint: StreamSequenceToken -> Task<unit>) event token =
+    task {
+        do! processEvent event
+        match token with
+        | Some cursor -> do! saveCheckpoint cursor
+        | None -> ()
+    }
 
-let! subscription =
-    Stream.subscribeWithToken stream (fun event token ->
-        task {
-            processEvent event
-            checkpoint <- token   // save it wherever you keep your position
-        })
+let subscribeWithCheckpoints stream processEvent saveCheckpoint =
+    Stream.subscribeWithToken stream (checkpointHandler processEvent saveCheckpoint)
 ```
 
-The token is `Some` on a rewindable provider and `None` on one that supplies no cursor — the same
-reading as `context.streamSequenceToken` on the [functional grain runtime](/orleans-fsharp/functional-grains/).
-Save it *after* the event is processed: the token belongs to the event you just handled.
+The token is `None` if the provider supplies no cursor, just like `context.streamSequenceToken`
+on the [functional grain runtime](/orleans-fsharp/functional-grains/).
 
 To resume and keep checkpointing, use `subscribeFromWithToken`, which is `subscribeFrom` with the
 cursor-carrying handler:
 
 ```fsharp
-let! resumed =
-    Stream.subscribeFromWithToken stream savedToken (fun event token ->
-        task {
-            processEvent event
-            checkpoint <- token
-        })
+let subscribeFromWithCheckpoints stream savedToken processEvent saveCheckpoint =
+    Stream.subscribeFromWithToken stream savedToken (checkpointHandler processEvent saveCheckpoint)
 ```
 
 Two behaviours are worth knowing before you rely on this, both measured against Orleans' memory
 streams in `tests/Orleans.FSharp.Integration/StreamingIntegrationTests.fs`:
 
-- **A new subscription's rewind is inclusive.** The event that produced `savedToken` is delivered again, so a
-  handler that resumes from its last processed event will see that event twice. Checkpoint what
-  you have completed and make the handler idempotent, or save the token before processing if
-  at-most-once is what you want.
+- **A new subscription's rewind is inclusive.** Replay starts at `savedToken`, so the event
+  already checkpointed can arrive again. A crash after processing but before saving the cursor
+  can also lead to reprocessing. Make side effects idempotent or durably deduplicate by a stable
+  event ID. Saving first risks skipping unfinished work; it does not prevent duplicate delivery.
 - **The backlog arrives with the next delivery cycle, not immediately.** A resumed subscription
   that then sits idle received nothing at all for 30 seconds; a single further publish to the
   stream flushed the whole backlog from the checkpoint plus the new event. On a live stream this
@@ -250,10 +246,8 @@ streams in `tests/Orleans.FSharp.Integration/StreamingIntegrationTests.fs`:
 After a grain reactivates, existing durable subscriptions need new handlers:
 
 ```fsharp
-do! Stream.resumeAll stream (fun event ->
-    task {
-        processEvent event
-    })
+let resumeSubscriptions stream (processEvent: 'T -> System.Threading.Tasks.Task<unit>) =
+    Stream.resumeAll stream processEvent
 ```
 
 Use `resume` / `resumeFrom` for one subscription with `StreamHandlers`, `resumeBatch` /

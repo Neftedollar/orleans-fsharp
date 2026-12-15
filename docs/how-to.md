@@ -19,8 +19,8 @@ Already generated with 5.0.0? Apply the
 [one-line startup correction](release-status.md#the-500-project-template-needs-a-one-line-contract-correction);
 updating the template package does not rewrite existing source.
 
-For contributor work against repository changes, clone the repository and install
-`./orleans-fsharp/templates` instead. See [Release and Production Status](release-status.md) for
+For contributor work against repository changes, run `dotnet new install ./templates` from
+the repository root instead. See [Release and Production Status](release-status.md) for
 the stable release and its production boundaries.
 
 ## Choose the grain shape
@@ -50,7 +50,8 @@ the stable release and its production boundaries.
 
 ## Evolve a deployed application
 
-Treat these as separate compatibility gates:
+Use [Rolling Updates and Rollback](rolling-updates.md) to decide when the old binary can
+still take over. Treat these as separate compatibility checks:
 
 1. Route old and new callers with [contract versioning](functional-grains.md#operation-rename-and-contract-version).
 2. Keep stored state readable with [versioned state and upcasters](serialization.md#versioned-state-and-upcasters).

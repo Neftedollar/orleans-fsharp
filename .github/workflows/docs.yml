@@ -46,6 +46,11 @@ jobs:
           npm run build
       - name: Check built-site link invariants
         run: python3 scripts/check-docs-links.py
+      - name: Check light and dark code contrast on mobile and desktop
+        working-directory: website
+        env:
+          CHROME_CHANNEL: chrome
+        run: npm run check:contrast
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: website/dist

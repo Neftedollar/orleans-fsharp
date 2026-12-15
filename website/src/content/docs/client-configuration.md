@@ -219,7 +219,9 @@ open Microsoft.Extensions.Hosting
 type CounterActor = private CounterActor of unit
 
 [<NoEquality; NoComparison>]
-type CounterApi = { increment: unit -> Task<int> }
+type CounterApi =
+    { increment: unit -> Task<int>
+      value: unit -> Task<int> }
 
 [<RequireQualifiedAccess>]
 module CounterApi =
@@ -228,6 +230,7 @@ module CounterApi =
             grainType "counter"
             version 1
             stringKey
+            readOnly (_.value)
         }
 
     let ref = FunctionalGrain.ref contract

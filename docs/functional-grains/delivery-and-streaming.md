@@ -11,20 +11,22 @@
 | Decoupled provider-backed pub/sub | Orleans stream or broadcast channel |
 | Items produced by one call | API field returning `IAsyncEnumerable<'Item>` |
 
-A normal handler returns state and reply; a query returns only the reply:
+With the [Counter contract](../functional-runtime.md#the-four-pieces) in scope,
+a normal handler returns state and reply; a query returns only the reply:
 
 ```fsharp
-grainFor CounterApi.contract {
-    defaultState (fun () -> 0)
+let counter =
+    grainFor CounterApi.contract {
+        defaultState (fun () -> 0)
 
-    handle (_.increment) (fun _ state () ->
-        task {
-            let next = state + 1
-            return next, next
-        })
+        handle (_.increment) (fun _ state () ->
+            task {
+                let next = state + 1
+                return next, next
+            })
 
-    handleQuery (_.value) (fun _ state () -> task { return state })
-}
+        handleQuery (_.value) (fun _ state () -> task { return state })
+    }
 ```
 
 The contract must mark a `handleQuery` operation `readOnly`. This makes the no-state-write

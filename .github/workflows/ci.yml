@@ -314,6 +314,11 @@ jobs:
       # over 67 of them.
       - name: No broken internal links in the built site
         run: python3 scripts/check-docs-links.py
+      - name: Check light and dark code contrast on mobile and desktop
+        working-directory: website
+        env:
+          CHROME_CHANNEL: chrome
+        run: npm run check:contrast
 
   # ── Security scanning ─────────────────────────────────────────────
   secrets-scan:
@@ -483,6 +488,13 @@ jobs:
             --no-build \
             --no-restore | tee "$RUNNER_TEMP/template-smoke.out"
           python3 scripts/check-template-smoke.py "$RUNNER_TEMP/template-smoke.out"
+      - name: Compile Markdown guides and run the from-scratch Counter
+        timeout-minutes: 5
+        run: >
+          python3 scripts/check-docs-examples.py
+          --packages "$RUNNER_TEMP/nupkgs"
+          --version "${{ steps.candidate.outputs.version }}"
+          --template "$RUNNER_TEMP/template-smoke/TemplateSmoke.sln"
       - name: Run the same floor-built packages on newest Orleans
         timeout-minutes: 5
         env:

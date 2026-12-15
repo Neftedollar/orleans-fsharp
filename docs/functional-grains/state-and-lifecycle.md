@@ -5,38 +5,43 @@
 | Model | Use when |
 |---|---|
 | `defaultState` / `initialState` | State may disappear when the activation is collected |
-| `stateFrom` / `usePersistentState` | Current state must survive deactivation and silo restart |
-| `journaledGrainFor` | State must be rebuilt as a fold over durable events |
+| `stateFrom` / `usePersistentState` | Explicitly save the current state to a named provider |
+| `journaledGrainFor` | Model changes as events, as in [Bank Account](../event-sourcing.md#overview) |
 
-A persistent descriptor names both the logical state element and its Orleans provider:
+## Persist the Counter
+
+Keep the [Counter contract](../functional-runtime.md#the-four-pieces) and **replace** its definition
+with the one below. The descriptor names one state element (`count`) and its Orleans provider
+(`Counters`). Register the provider on the silo first. For local tests, `addMemoryStorage "Counters"`
+survives deactivation but **not a silo restart**. For restart durability use an
+[external store](../silo-configuration.md#storage-providers) under the same provider name.
 
 ```fsharp
-type AccountState = { balance: decimal }
-
-[<RequireQualifiedAccess>]
-module AccountState =
-    let empty = { balance = 0m }
-    let deposit amount state = { state with balance = state.balance + amount }
-
-let accountState =
-    PersistentState.create<AccountState> "account" "Default"
+let countState =
+    PersistentState.create<int> "count" "Counters"
     |> PersistentState.withCodec FunctionalPersistenceCodec.FSharpJson
 
-let accountDefinition =
-    grainFor AccountApi.contract {
-        initialState (fun _ -> AccountState.empty)
-        stateFrom accountState
+let persistentCounter =
+    grainFor CounterApi.contract {
+        defaultState (fun () -> 0)
+        stateFrom countState
 
-        handle (_.deposit) (fun context state amount ->
+        handle (_.increment) (fun context count () ->
             task {
-                let next = AccountState.deposit amount state
-                let storage = context.persistentState accountState
+                let next = count + 1
+                let storage = context.persistentState countState
                 storage.State <- next
                 do! storage.WriteStateAsync()
-                return next, next.balance
+                return next, next
             })
+
+        handleQuery (_.value) (fun _ count () -> task { return count })
     }
 ```
+
+Returning `next` alone only updates the activation. Here the caller receives a successful
+reply **after** the provider acknowledges the write. A timeout does not prove the write failed.
+For a complete multi-operation example see [Chat Room](../functional-grains.md#persistence-model).
 
 Use a unique state name for each element. Several persistent facets are independent Orleans writes,
 not an implicit transaction; use Orleans transactions when atomicity spans elements or grains.
@@ -53,12 +58,10 @@ formats deserialize the same F# type.
 
 ## Activation order
 
-The runtime restores persistent state or replays the journal before application activation hooks.
-Use hooks to validate restored values and establish activation-local resources; do not postpone an
-important durable write until deactivation.
-
-- `onActivate` runs after state is ready.
-- `onLifecycle` targets an explicit Orleans lifecycle stage.
+- `onLifecycle` targets an Orleans lifecycle stage. Even `Last` runs **before** the functional
+  state is initialized, so this hook does not receive it.
+- `onActivate` runs after the state has been initialized, restored or replayed. Use it to
+  validate that state and establish activation-local resources.
 - `onDeactivate` is cleanup, not a durability guarantee.
 
 ## Timers and reminders

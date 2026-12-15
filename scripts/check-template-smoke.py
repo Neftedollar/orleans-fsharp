@@ -4,6 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from doc_transcript import check_lines
+
 
 EXPECTED_LINES = (
     "--- Functional Counter Grain Demo ---",
@@ -16,16 +18,7 @@ EXPECTED_LINES = (
 
 
 def check_transcript(output: str) -> None:
-    lines = output.splitlines()
-    next_line = 0
-
-    for expected in EXPECTED_LINES:
-        try:
-            next_line = lines.index(expected, next_line) + 1
-        except ValueError as error:
-            raise ValueError(
-                f"missing or out-of-order transcript line: {expected!r}"
-            ) from error
+    check_lines(output, EXPECTED_LINES)
 
 
 def main() -> int:

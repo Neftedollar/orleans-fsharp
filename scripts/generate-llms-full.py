@@ -31,6 +31,7 @@ MARKDOWN_TARGET = re.compile(
 CURRENT_ORDER = [
     'getting-started.md',
     'release-status.md',
+    'rolling-updates.md',
     'how-to.md',
     'examples.md',
     'functional-runtime.md',

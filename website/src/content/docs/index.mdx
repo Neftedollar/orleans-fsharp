@@ -41,13 +41,14 @@ Orleans.FSharp keeps Orleans underneath while giving you a functional-first auth
 ### C# Orleans from F#
 
 ```fsharp
+open System.Threading.Tasks
+open Orleans
+
 type ICounterGrain =
     inherit IGrainWithStringKey
     abstract Increment: unit -> Task<int>
     abstract Value: unit -> Task<int>
 
-// ...plus a C# shim project in the solution, because Orleans'
-// proxy source generator does not run on F# projects.
 type CounterGrain() =
     inherit Grain()
     let mutable count = 0
@@ -57,12 +58,20 @@ type CounterGrain() =
             count <- count + 1
             Task.FromResult count
 
-        member _.Value() = Task.FromResult count
+        member _.Value() =
+            Task.FromResult count
 ```
+
+This version also needs a C# project for proxy generation: the Orleans source generator
+does not run in F# projects.
 
 ### Orleans.FSharp — the functional grain runtime
 
 ```fsharp
+open System.Threading.Tasks
+open Orleans.FSharp
+
+[<NoEquality; NoComparison>]
 type CounterApi =
     { increment: unit -> Task<int>
       value: unit -> Task<int> }
@@ -78,19 +87,37 @@ let counterContract =
 let counter =
     grainFor counterContract {
         defaultState (fun () -> 0)
-        handle      (_.increment) (fun _ctx n () -> task { return n + 1, n + 1 })
-        handleQuery (_.value)     (fun _ctx n () -> task { return n })
+
+        handle
+            (_.increment)
+            (fun _ n () ->
+                task {
+                    let next = n + 1
+                    return next, next
+                })
+
+        handleQuery
+            (_.value)
+            (fun _ n () ->
+                task { return n })
     }
 ```
 
 And the call site is the record itself — no proxy interface, no cast:
 
 ```fsharp
-let api = FunctionalGrain.ref counterContract factory "my-counter"
-let! n = api.increment ()
+let increment factory =
+    let bind =
+        FunctionalGrain.ref
+            counterContract
+
+    let api = bind factory "my-counter"
+    api.increment ()
 ```
 
-Same two operations, same reply types — but state transitions are explicit values, the compiler checks every handler against the record's field types, and sealing the definition verifies that each operation has exactly one handler. No interface, no shim project, no proxy generation.
+The same two operations return the same replies. Here `contract` uses the record as its own
+actor brand. [Getting Started](/orleans-fsharp/getting-started/) uses a separate `CounterActor`
+brand with `grainContract` so you can evolve the API record independently.
 
 :::note[Legacy archive]
 Earlier authoring models are preserved only as an unsupported migration archive. There is no new
@@ -141,7 +168,8 @@ only the functional runtime.
 dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 cd MyApp
-dotnet build && dotnet test
+dotnet test
+dotnet run --project src/MyApp.Silo
 ```
 
 A working Orleans.FSharp 5.1.1 solution with a counter grain, FsCheck property tests, and

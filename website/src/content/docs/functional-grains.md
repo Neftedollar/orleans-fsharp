@@ -181,23 +181,28 @@ weight that still has to be read as if it meant something. `handleQuery` binds t
 the reply alone:
 
 ```fsharp
+open System.Threading.Tasks
+open Orleans.FSharp
+
+[<NoEquality; NoComparison>]
 type CounterApi =
-    { increment: int -> Task<int>
+    { increment: unit -> Task<int>
       value: unit -> Task<int> }
 
 let counterContract =
     contract<string, CounterApi> {
         grainType "counter"
+        version 1
         stringKey
         readOnly (_.value)        // required by handleQuery
     }
 
-grainFor counterContract {
-    defaultState (fun () -> 0)
-
-    handle (_.increment) (fun _ctx n (by: int) -> task { return n + by, n + by })
-    handleQuery (_.value) (fun _ctx n () -> task { return n })
-}
+let counterDefinition =
+    grainFor counterContract {
+        defaultState (fun () -> 0)
+        handle (_.increment) (fun _ n () -> task { return n + 1, n + 1 })
+        handleQuery (_.value) (fun _ n () -> task { return n })
+    }
 ```
 
 `handleQuery` is sugar over `handle` and nothing else: the handler is wrapped into an ordinary
@@ -230,15 +235,21 @@ the runtime already refuses an append (it may run beside another turn, so its ev
 ordered against nothing), and the sugar states what was true anyway:
 
 ```fsharp
-journaledGrainFor counterContract {
-    initialEventState (fun _ -> 0)
-    apply (fun n (Added by) -> n + by)          // type CounterEvent = Added of int
-    logProvider "LogStorage"
+type CounterEvent = Incremented
 
-    handle (_.increment) (fun _ctx n (by: int) -> task { return [ Added by ], n + by })
-    handleQuery (_.value) (fun _ctx n () -> task { return n })
-}
+let journaledCounter =
+    journaledGrainFor counterContract {
+        initialEventState (fun _ -> 0)
+        apply (fun n Incremented -> n + 1)
+        logProvider "LogStorage"
+
+        handle (_.increment) (fun _ n () -> task { return [ Incremented ], n + 1 })
+        handleQuery (_.value) (fun _ n () -> task { return n })
+    }
 ```
+
+Choose **one** of these definitions for this contract. The journaled alternative also needs a
+[log-consistency provider and storage](/orleans-fsharp/event-sourcing/#hosting).
 
 ## Why the actor brand
 
@@ -279,6 +290,7 @@ let counterContract =
         grainType "counter"
         version 1
         stringKey
+        readOnly (_.value)
     }
 ```
 

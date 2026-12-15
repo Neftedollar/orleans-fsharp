@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from doc_transcript import check_lines
+
 
 CHECKER_PATH = Path(__file__).with_name("check-template-smoke.py")
 SPEC = importlib.util.spec_from_file_location("check_template_smoke", CHECKER_PATH)
@@ -29,6 +31,18 @@ EXPECTED_LINES = (
 
 
 class TemplateSmokeTranscriptTests(unittest.TestCase):
+    def test_counter_output_allows_logs_but_not_partial_matches(self) -> None:
+        expected = ["Count after increment = 1", "Current count = 1"]
+        output = "\nOrleans host log\n".join(expected)
+        check_lines(output, expected)
+        with self.assertRaises(ValueError):
+            check_lines(output + "0", expected)
+
+    def test_getting_started_shows_the_checked_transcript(self) -> None:
+        guide = Path(__file__).resolve().parents[1] / "docs/getting-started.md"
+        self.assertIn("```text\n" + "\n".join(CHECKER.EXPECTED_LINES) + "\n```",
+                      guide.read_text(encoding="utf-8"))
+
     def test_accepts_expected_lines_with_interspersed_logs(self) -> None:
         output = "\n".join(
             line
