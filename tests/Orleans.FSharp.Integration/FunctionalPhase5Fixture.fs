@@ -298,39 +298,6 @@ type Phase5StopStageWitness() =
             |> ignore
 
 // ──────────────────────────────────────────────────────────────────────────────
-// A settable TimeProvider: proves a custom application clock stays authoritative
-// ──────────────────────────────────────────────────────────────────────────────
-
-/// <remarks>
-/// Tracks real time by delegating to <c>TimeProvider.System</c> until briefly overridden. This
-/// same instance is registered for the whole silo, and Orleans' own internal scheduling (the
-/// activation collector, timers, reminders) resolves the identical registered <c>TimeProvider</c>
-/// — "silo registration ... so an application-provided clock remains authoritative" is exactly
-/// what makes it authoritative for a grain's <c>utcNow</c>. A permanently frozen fake clock would
-/// therefore also freeze collection-age and timer scheduling for the rest of the fixture, so the
-/// override here is deliberately momentary: set immediately before the one call under test, reset
-/// immediately after, so every other subsystem in the shared silo keeps advancing in real time.
-/// </remarks>
-[<Sealed>]
-type SettableTimeProvider() =
-    inherit TimeProvider()
-    // Task-7 close-out A.6: `Set` runs on the test thread, `GetUtcNow` runs on whatever
-    // activation thread services the grain call the override is aimed at — two different
-    // threads with no lock or await between them to guarantee the write is visible. On a
-    // relaxed memory model (observed on arm64) a plain `mutable` field read on the activation
-    // thread could still see the stale `None` after `Set` has returned on the test thread.
-    // `option` is a reference type, so `Volatile.Read`/`Volatile.Write` publish the write with
-    // the release/acquire fence this crossing needs, without a lock.
-    let mutable overridden: DateTimeOffset option = None
-    member _.Set(value: DateTimeOffset) = Volatile.Write(&overridden, Some value)
-    member _.Reset() = Volatile.Write(&overridden, None)
-
-    override _.GetUtcNow() =
-        match Volatile.Read(&overridden) with
-        | Some value -> value
-        | None -> TimeProvider.System.GetUtcNow()
-
-// ──────────────────────────────────────────────────────────────────────────────
 // Reminder grain: reconciliation, survival across deactivation/reactivation, token = None
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -779,7 +746,20 @@ let contextRawRef = FunctionalGrain.rawRef contextContract
 // Cluster
 // ──────────────────────────────────────────────────────────────────────────────
 
-let settableTimeProvider = SettableTimeProvider()
+// A clock installed in silo DI also drives the Orleans activation collector. Give
+// the clock probe its own silo and never rewind the shared collector's clock.
+// 10.1 also uses wall time when calculating a ticket: a clock years ahead
+// of the host can make even the first activation unschedulable.
+let clockInstant = DateTimeOffset.UtcNow.AddMinutes(-2.0)
+
+type Phase5ClockConfigurator() =
+    interface ISiloConfigurator with
+        member _.Configure(silo: ISiloBuilder) =
+            let clock =
+                { new TimeProvider() with
+                    override _.GetUtcNow() = clockInstant }
+            silo.Services.AddSingleton<TimeProvider>(clock) |> ignore
+            silo.AddFunctionalGrain contextDefinition |> ignore
 
 type Phase5SiloConfigurator() =
     interface ISiloConfigurator with
@@ -805,11 +785,6 @@ type Phase5SiloConfigurator() =
             siloBuilder.Services.Configure<GrainCollectionOptions>(fun (options: GrainCollectionOptions) ->
                 options.CollectionQuantum <- Phase5Timing.CollectionQuantum
                 options.CollectionAge <- Phase5Timing.HostCollectionAge)
-            |> ignore
-
-            // A custom application TimeProvider registered before AddFunctionalGrain's
-            // TryAddSingleton<TimeProvider> stays authoritative.
-            siloBuilder.Services.AddSingleton<TimeProvider>(settableTimeProvider :> TimeProvider)
             |> ignore
 
             siloBuilder.AddFunctionalGrain reminderDefinition |> ignore

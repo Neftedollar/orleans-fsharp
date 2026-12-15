@@ -11,7 +11,7 @@ description: "Zero to working grain in 15 minutes."
 > `FunctionalGrain.ref`. Earlier authoring models are isolated in the unsupported
 > [Legacy archive](/orleans-fsharp/legacy/).
 
-> **Version scope.** This guide describes Orleans.FSharp 5.1.0 (release date: 15 December 2026); see [Release and Production Status](/orleans-fsharp/release-status/).
+> **Version scope.** This guide describes Orleans.FSharp 5.1.1 (release date: 15 December 2026); see [Release and Production Status](/orleans-fsharp/release-status/).
 
 ## What you'll learn
 
@@ -27,10 +27,10 @@ description: "Zero to working grain in 15 minutes."
 
 ## Step 1: Create the project
 
-Install the Orleans.FSharp 5.1.0 template, which uses the current functional API:
+Install the Orleans.FSharp 5.1.1 template, which uses the current functional API:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyCounter
 cd MyCounter
 ```
@@ -53,8 +53,8 @@ Or from scratch:
 mkdir MyCounter && cd MyCounter
 dotnet new console -lang F# -n MyCounter.Silo
 cd MyCounter.Silo
-dotnet add package Orleans.FSharp --version 5.1.0
-dotnet add package Orleans.FSharp.Runtime --version 5.1.0
+dotnet add package Orleans.FSharp --version 5.1.1
+dotnet add package Orleans.FSharp.Runtime --version 5.1.1
 dotnet add package Microsoft.Orleans.Server --version 10.4.2
 ```
 
@@ -213,7 +213,7 @@ dotnet test
 | Guide | Description |
 |---|---|
 | [Functional Grain Runtime](/orleans-fsharp/functional-runtime/) | The short path through the current authoring model |
-| [Release and Production Status](/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.0 release and production boundaries |
+| [Release and Production Status](/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.1 release and production boundaries |
 | [Functional Runtime Reference](/orleans-fsharp/functional-grains/) | Complete builder operations, invariants, and edge cases |
 | [Examples](/orleans-fsharp/examples/) | Runnable projects mapped to features and use cases |
 | [Silo Configuration](/orleans-fsharp/silo-configuration/) | Clustering, storage, streaming, security |

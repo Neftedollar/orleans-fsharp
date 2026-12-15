@@ -44,7 +44,10 @@ let main argv =
     let ns   = ns   |> Option.defaultValue "Orleans.FSharp.CodeGen"
     let mode = mode |> Option.defaultValue "typed"
 
-    if not (File.Exists asmPath) then
+    if mode <> "typed" && mode <> "universal" then
+        eprintfn $"Unknown mode '{mode}'. Expected typed or universal."
+        1
+    elif not (File.Exists asmPath) then
         eprintfn "Assembly not found: %s" asmPath
         1
     else
@@ -54,7 +57,7 @@ let main argv =
 
         // Load into the default context so Orleans.FSharp.EventSourcing types
         // (already referenced by this tool) resolve correctly.
-        let assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(asmPath)
+        let assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath asmPath)
 
         if mode = "universal" then
             printfn "Orleans.FSharp.Generator: mode=universal — skipping per-grain stub generation."

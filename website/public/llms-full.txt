@@ -2,7 +2,7 @@
 
 Canonical site: https://neftedollar.com/orleans-fsharp/
 Repository: https://github.com/Neftedollar/orleans-fsharp
-Release documented: Orleans.FSharp 5.1.0. Documentation channel: Orleans.FSharp 5.1 stable.
+Release documented: Orleans.FSharp 5.1.1. Documentation channel: Orleans.FSharp 5.1 stable.
 This file contains the complete published documentation. Current functional API pages come first. Unsupported migration material is isolated under the Legacy Archive heading near the end.
 
 ## Author
@@ -15,8 +15,9 @@ This file contains the complete published documentation. Current functional API 
 
 
 
-:::note[Orleans.FSharp 5.1.0]
-The 15 December 2026 release adds [stream start positions](https://neftedollar.com/orleans-fsharp/streaming/#native-orleans-104-subscription-start-positions) on Orleans 10.4+. Review
+:::note[Orleans.FSharp 5.1.1]
+This patch fixes journal retries, activation migration and observer renewal. The minimum
+Orleans version remains 10.1.0. Review
 [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) for supported versions and
 verified production boundaries, or the [Legacy migration guide](https://neftedollar.com/orleans-fsharp/legacy/migration/)
 when upgrading from 4.x.
@@ -132,14 +133,14 @@ only the functional runtime.
 ## Quick Start
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 cd MyApp
 dotnet build && dotnet test
 ```
 
-A working Orleans.FSharp 5.1.0 solution with a counter grain, FsCheck property tests, and
-silo configuration. The packaged template references the matching 5.1.0 packages.
+A working Orleans.FSharp 5.1.1 solution with a counter grain, FsCheck property tests, and
+silo configuration. The packaged template references the matching 5.1.1 packages.
 
 ## Packages
 
@@ -186,7 +187,7 @@ The current wrapped and composed surface includes:
 
 <CardGrid>
   <LinkCard title="Getting Started" href="/orleans-fsharp/getting-started/" description="Zero to working grain in 15 minutes." />
-  <LinkCard title="Release and Production Status" href="/orleans-fsharp/release-status/" description="Orleans.FSharp 5.1.0, supported versions, and verified production boundaries." />
+  <LinkCard title="Release and Production Status" href="/orleans-fsharp/release-status/" description="Orleans.FSharp 5.1.1, supported versions, and verified production boundaries." />
   <LinkCard title="Recipes" href="/orleans-fsharp/how-to/" description="Task-oriented paths for persistence, streaming, upgrades, and production hosting." />
   <LinkCard title="Examples" href="/orleans-fsharp/examples/" description="Runnable projects mapped to the features they prove." />
   <LinkCard title="Functional Grain Runtime" href="/orleans-fsharp/functional-runtime/" description="The short path through contracts, state, delivery, placement, and transactions." />
@@ -210,7 +211,7 @@ The current wrapped and composed surface includes:
 > `FunctionalGrain.ref`. Earlier authoring models are isolated in the unsupported
 > [Legacy archive](https://neftedollar.com/orleans-fsharp/legacy/).
 
-> **Version scope.** This guide describes Orleans.FSharp 5.1.0 (release date: 15 December 2026); see [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/).
+> **Version scope.** This guide describes Orleans.FSharp 5.1.1 (release date: 15 December 2026); see [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/).
 
 ## What you'll learn
 
@@ -226,10 +227,10 @@ The current wrapped and composed surface includes:
 
 ## Step 1: Create the project
 
-Install the Orleans.FSharp 5.1.0 template, which uses the current functional API:
+Install the Orleans.FSharp 5.1.1 template, which uses the current functional API:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyCounter
 cd MyCounter
 ```
@@ -252,8 +253,8 @@ Or from scratch:
 mkdir MyCounter && cd MyCounter
 dotnet new console -lang F# -n MyCounter.Silo
 cd MyCounter.Silo
-dotnet add package Orleans.FSharp --version 5.1.0
-dotnet add package Orleans.FSharp.Runtime --version 5.1.0
+dotnet add package Orleans.FSharp --version 5.1.1
+dotnet add package Orleans.FSharp.Runtime --version 5.1.1
 dotnet add package Microsoft.Orleans.Server --version 10.4.2
 ```
 
@@ -412,7 +413,7 @@ dotnet test
 | Guide | Description |
 |---|---|
 | [Functional Grain Runtime](https://neftedollar.com/orleans-fsharp/functional-runtime/) | The short path through the current authoring model |
-| [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.0 release and production boundaries |
+| [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.1 release and production boundaries |
 | [Functional Runtime Reference](https://neftedollar.com/orleans-fsharp/functional-grains/) | Complete builder operations, invariants, and edge cases |
 | [Examples](https://neftedollar.com/orleans-fsharp/examples/) | Runnable projects mapped to features and use cases |
 | [Silo Configuration](https://neftedollar.com/orleans-fsharp/silo-configuration/) | Clustering, storage, streaming, security |
@@ -431,24 +432,36 @@ isolated in the [Legacy archive](https://neftedollar.com/orleans-fsharp/legacy/)
 
 # Release and Production Status
 
-This page documents Orleans.FSharp 5.1.0 (release date: 15 December 2026), its verified
+This page documents Orleans.FSharp 5.1.1 (release date: 15 December 2026), its verified
 compatibility boundaries, and the status of earlier release lines. Package availability is
-listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.0).
+listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.1).
 
 ## Release channels
 
 | Channel | Status | Use it for |
 |---|---|---|
-| Orleans.FSharp `5.1.0` | Current release | New applications and production evaluation |
-| Orleans.FSharp `5.0.2` | Previous stable release | Applications on the 5.0 line |
+| Orleans.FSharp `5.1.1` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.1.0` | Superseded | First release with stream start positions |
+| Orleans.FSharp `5.0.2` | Previous stable line | Applications on the 5.0 line |
 | Orleans.FSharp `5.0.1` | Superseded | First template with the startup correction |
 | Orleans.FSharp `5.0.0` | Superseded | Existing applications; its project template has the startup defect documented below |
 | Orleans.FSharp `4.1.0` | Superseded stable line | Existing applications preparing a 5.0 migration |
 | Legacy authoring models | Archived and unsupported | Migration reference for existing applications only |
 
-The current documentation describes 5.1.0. Use the `v5.1.0` tag for immutable release
+The current documentation describes 5.1.1. Use the `v5.1.1` tag for immutable release
 documentation. Applications remaining on 4.1 should use the documentation at the `v4.1.0`
 tag while planning their migration.
+
+### 5.1.1 reliability fixes
+
+Before appending, the runtime validates the encoded events and each intermediate journal
+view. After a competing write, it rechecks the original event bytes against the new state.
+A conditional append still returns `false` instead of retrying. Journal resets wait for
+in-flight writes and reject new submissions until the reset finishes.
+
+The patch also preserves unwritten state on activation migration and keeps a renewed
+observer subscription alive if an older delivery fails. The public API, wire format and
+Orleans package minimum are unchanged. This update does not repair existing invalid records.
 
 ### 5.1.0 stream start positions
 
@@ -477,7 +490,7 @@ The Legacy archive receives no new Legacy release line, features, compatibility 
 fixes. New applications should use `grainContract`, `grainFor`, `journaledGrainFor`, typed API
 records, and `FunctionalGrain.ref`.
 
-## Production boundaries in 5.1.0
+## Production boundaries in 5.1.1
 
 ### The 5.0.0 project template needs a one-line contract correction
 
@@ -524,7 +537,7 @@ that subscription when enumeration ends, including early exit.
 
 ### Functional persistence payloads are bounded per codec
 
-Orleans.FSharp 5.1.0 defaults to **16 MiB** for one encoded functional state value, journal event, or
+Orleans.FSharp 5.1.1 defaults to **16 MiB** for one encoded functional state value, journal event, or
 snapshot. Enveloped payloads are checked before decoding and before writing. Direct binary state
 keeps its old provider schema: its logical Orleans encoding is checked after the provider loads
 the value and before each explicit write. Pre-decode protection for that direct format belongs to
@@ -600,10 +613,10 @@ and N/N+1 rollback path with representative data.
 
 ## Start a new current-API project
 
-Install the Orleans.FSharp 5.1.0 template:
+Install the Orleans.FSharp 5.1.1 template:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 ```
 
@@ -3310,8 +3323,10 @@ let accountState =
     |> PersistentState.withSchema accountSchema
 ```
 
-Every stored envelope carries `SchemaVersion`. A read decodes the historical CLR type, executes
-each pure typed upcaster in order, and returns the current type. A write always stores
+Every stored envelope carries `SchemaVersion`. A read decodes the historical CLR type, then
+applies each typed upcaster in order. As in 5.1.0, each result passes through the selected
+write codec before the next step. Keep intermediate types serializable with that codec and
+test their stored representation, especially when changing formats. A write always stores
 `schema.CurrentVersion`. `FunctionalSchema.upcaster` advances by one; `upcasterTo n` permits an
 explicit numeric jump. A future stored version or a missing step fails before application code can
 use the value.
@@ -3381,6 +3396,26 @@ already written by several incompatible option sets under the shared `fsharp-jso
 distinguished after the fact; keep one reader compatible with all of it while migrating.
 Provider-wide `FSharpJsonGrainStorageSerializer` has no per-record codec tag, so changing its custom
 options remains a provider-format migration.
+
+`Serialization.withConverters` appends converters after the existing F# converter. To override
+an F# type, copy the JSON options and insert your converter at index zero. Treat this as a
+format change: use a new codec id and retain the old reader.
+
+### Nested options
+
+The default JSON format unwraps options: both `None` and `Some None` in an
+`int option option` become JSON `null`. If the distinction matters, use a tagged format with
+a new codec id:
+
+```fsharp
+let options = FSharpJson.options.WithUnwrapOption(false).ToJsonSerializerOptions()
+let nestedOptionsCodec =
+    FunctionalPersistenceCodec.CreateFSharpJson("nested-options-v2", options)
+        .WithReadCodec(FunctionalPersistenceCodec.FSharpJson)
+```
+
+The old reader keeps existing data readable, but cannot recover which value produced an
+ambiguous `null`. Deploy readers for the new id before enabling new writers.
 
 ## Explicit generalized serializers
 
@@ -4271,9 +4306,10 @@ view on *every* confirm, so it already behaves like a snapshot-only store and ke
 Application-controlled snapshots are available through Orleans' `CustomStorage` provider below.
 
 The adaptors also expose a **complete** clear (`ClearLogAsync`). The functional equivalent is
-`context.clearJournal()`: it removes confirmed and unconfirmed events and restores the
-`initialEventState` seed. It is a destructive reset, not truncation up to a selected version and
-not snapshotting.
+`context.clearJournal()`: it waits for in-flight appends, removes the journal and restores the
+`initialEventState` seed. It is a destructive reset, not truncation or snapshotting. During a
+reset, new submissions are rejected. Cancelling the caller's wait does not undo a storage
+operation already in progress; wait for the reset to finish before submitting again.
 
 ### Journal payload codec
 
@@ -4500,16 +4536,16 @@ candidate append and evaluate the predicate again.
 for the log-consistency provider to confirm them, and it does that **after the handler has
 returned and before the reply leaves the activation**. So:
 
-- A caller that received a reply is looking at state the provider has confirmed. There is no
-  "it will be written shortly" window a caller can observe.
-- A handler observes the journal as it was when the turn started. `context.journalVersion` is
-  the pre-turn version even for a handler that is about to raise three events, and the `state`
-  it was handed is the confirmed fold at that point — never a tentative one.
-- A handler that returns an empty event list performs **no storage write at all**. A query, or
-  a command the handler refused, leaves no trace and does not move the version.
-- Events raised by one handler are appended together. A later replay can never observe half of
-  them.
-- A handler that **throws** appends nothing: the events never leave its return value.
+- A successful acknowledged call has confirmed its **returned** events. Explicit
+  `context.raiseEvent` and `context.raiseEvents` calls submit separately; await
+  `context.confirmEvents ()` to guarantee their durability before replying.
+- The `state` argument is the confirmed fold when the handler starts. `context.journalVersion`
+  is a live read: returned events do not count yet, but explicit confirmation, a refresh or
+  another interleaved turn can advance it while the handler is running.
+- Returning `[]` performs no automatic append or confirmation. A plain query or refused command
+  does not wait for another callback's pending entries. An explicit snapshot request is separate.
+- The returned list is atomic. If the handler throws, no returned batch is appended.
+  Throwing does **not** undo events already submitted through the context.
 - A **one-way** operation appends and confirms in its own turn like any other, but its caller
   completed at the local acknowledgement, so it learns nothing about the outcome — including
   whether the append happened at all.
@@ -4521,7 +4557,7 @@ returned and before the reply leaves the activation**. So:
 The confirmation goes through Orleans' own adaptor, and its failure behaviour is Orleans', not
 this library's:
 
-- A storage failure does **not** fail the call. `PrimaryBasedLogViewAdaptor` records the issue,
+- A transient append failure does **not** immediately fail the call. `PrimaryBasedLogViewAdaptor` records the issue,
   retries, and keeps retrying — `UpdatePrimary` loops while the write reports no progress and
   never throws to the caller. The turn therefore *blocks* rather than throwing, and what the
   caller eventually observes is its own request timeout while the activation is still retrying.
@@ -4544,10 +4580,12 @@ this library's:
 
 A fold that throws is caught by Orleans' adaptors, logged, and skipped — the view simply does
 not advance, and the *event stays in the journal*, so every later activation replays it and
-skips it again. The runtime does not leave that in place. It folds the events over the confirmed
-state **before** anything is submitted, so a failing `apply` fails the call with nothing
-appended, and it re-raises a fold failure observed inside the adaptor rather than serving a state
-that is not the fold of its own journal.
+skips it again. Before submitting a batch, the runtime decodes the encoded events and folds
+them over the tentative state, which includes earlier explicit submissions. It also encodes and
+reads each intermediate view. If a step fails, the batch is not submitted. When a competing
+write changes the journal position, the runtime repeats these checks against the new prefix
+before retrying the events; it does not rerun the handler. A failure while replaying an
+existing journal prevents the activation from serving an incomplete view.
 
 ---
 
@@ -4650,9 +4688,10 @@ should explicitly confirm it.
 event and synchronizes the confirmed view with the latest global journal. It is not a read-only
 reload.
 
-`raiseConditional` and `raiseConditionalEvent` append at the journal's current confirmed
-position and confirm inside the turn. They can return `false` only when another interleaved turn
-moves that position first.
+`raiseConditional` and `raiseConditionalEvent` bind the append to the position at **submission**,
+including pending local events. They confirm inside the turn and return `false` instead of retrying
+if another writer moves that position. This does not compare against the version at handler entry:
+if the handler awaited other work, recheck its assumptions before submitting.
 
 `retrieveConfirmedEvents` preserves the provider's capabilities: `LogStorage` can return the
 half-open confirmed segment `[fromVersion, toVersion)`; `StateStorage` keeps only the folded
@@ -8800,7 +8839,7 @@ handler side is still an F# record. An observer facade is a possible future addi
 
 **Supported version policy, verified runtimes, and relevant changes in new Orleans releases.**
 
-Orleans.FSharp 5.1.0 (15 December 2026) supports Orleans 10.1.0 through 10.4.2.
+Orleans.FSharp 5.1.1 (15 December 2026) supports Orleans 10.1.0 through 10.4.2.
 The new stream start controls are optional. They do not change the functional grain wire format.
 See [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/).
 
@@ -8819,7 +8858,7 @@ current event-sourcing surface uses `JournaledGrain.ClearLogAsync`, which is abs
 | 10.0.x | Not supported | Missing an API required by the current Orleans.FSharp assemblies |
 | 10.1.0 | Supported floor | The version used to compile packages and one end of the CI matrix |
 | 10.3.1 | Previous compatibility target | Covered by the 5.0.1 release checks |
-| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.1.0 |
+| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.1.1 |
 
 The package floor moves when the assemblies require a newer Orleans API for normal operation.
 Optional newer-runtime features may instead use a capability check and a clear unsupported-runtime
@@ -8953,7 +8992,7 @@ persisted data can be rolled back without an explicit schema migration strategy.
 
 # API Reference
 
-> This reference describes Orleans.FSharp 5.1.0 (release date: 15 December 2026). See
+> This reference describes Orleans.FSharp 5.1.1 (release date: 15 December 2026). See
 > [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) for verified production boundaries.
 
 **Quick reference for the public modules, types, and functions in Orleans.FSharp.**
@@ -9112,7 +9151,7 @@ Passed to every handler, hook, timer, reminder, and stream callback.
 | `delayDeactivation(span)` | `TimeSpan -> unit` | Postpone idle collection |
 | `persistentState(ref)` | `PersistentStateRef<'S> -> IPersistentState<'S>` | Look up an attached persistent-state facet |
 | `transactionalState(ref)` | `TransactionalStateRef<'S> -> FunctionalTransactionalState<'S>` | Look up an attached transactional facet |
-| `journalVersion` | `int` | The confirmed journal length, as it was when the turn started |
+| `journalVersion` | `int` | The confirmed journal length at the time of the read |
 | `journalState<'S>()` | `unit -> 'S` | Current confirmed view |
 | `journalTentativeState<'S>()` | `unit -> 'S` | Confirmed view plus submitted events |
 | `unconfirmedEvents<'E>()` | `unit -> 'E list` | Locally submitted, unconfirmed suffix |
@@ -9844,7 +9883,7 @@ the public `AllowAsync` suppression attribute; installing it alone does not run 
 [Analyzers guide](https://neftedollar.com/orleans-fsharp/analyzers/).
 
 ```bash
-dotnet add package Orleans.FSharp.Analyzers --version 5.1.0
+dotnet add package Orleans.FSharp.Analyzers --version 5.1.1
 ```
 
 ### Diagnostics
@@ -9920,7 +9959,7 @@ The returned value has the exact API-record type.
 
 ## Which Orleans versions are supported?
 
-Orleans.FSharp 5.1.0 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
+Orleans.FSharp 5.1.1 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
 positions and provider defaults require Orleans 10.4+ without raising the package
 minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
 [Orleans Compatibility](https://neftedollar.com/orleans-fsharp/compatibility/) for release-specific notes and verification boundaries.
@@ -9952,7 +9991,7 @@ implemented, and the wrapper preserves that behavior.
 
 ## Are DurableGrain, Microsoft.Orleans.Journaling, and Durable Jobs included?
 
-Not in the Orleans.FSharp 5.1.0 release. They are intentionally deferred; the journaled
+Not in the Orleans.FSharp 5.1.1 release. They are intentionally deferred; the journaled
 functional grain is built over Orleans log-consistency providers. Experimental journaling support
 can be isolated in a future opt-in subpackage instead of making the stable package depend on it.
 
@@ -9969,7 +10008,7 @@ The Dashboard activation table displays the functional manifest type, for exampl
 ## How do I start a project?
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 ```
 

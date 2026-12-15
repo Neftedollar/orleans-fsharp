@@ -15,6 +15,7 @@ open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.DependencyInjection
 open Orleans
 open Orleans.EventSourcing
+open Orleans.EventSourcing.LogStorage
 open Orleans.Hosting
 open Orleans.Runtime
 open Orleans.Storage
@@ -25,6 +26,8 @@ open Orleans.FSharp
 [<RequireQualifiedAccess>]
 module private CodecCapture =
     let records = ConcurrentDictionary<string, obj * string>()
+    let conflicts = ConcurrentDictionary<string, unit>()
+    let tentative = ConcurrentQueue<string * int>()
     let envelopeCodecIds = ConcurrentQueue<string>()
     let envelopeSchemaVersions = ConcurrentQueue<int>()
     let journalCodecIds = ConcurrentQueue<string>()
@@ -120,6 +123,8 @@ module private CodecCapture =
 
     let reset () =
         records.Clear()
+        conflicts.Clear()
+        tentative.Clear()
         envelopeCodecIds.Clear()
         envelopeSchemaVersions.Clear()
         journalCodecIds.Clear()
@@ -144,7 +149,22 @@ type private CodecCaptureStorage() =
             let state = box grainState.State
             let etag = Guid.NewGuid().ToString "N"
             CodecCapture.inspect 3 state
-            CodecCapture.records.[CodecCapture.key stateName grainId] <- state, etag
+            let recordKey = CodecCapture.key stateName grainId
+            match state with
+            | :? LogStateWithMetaData<FunctionalJournalEntry> as log ->
+                // Orleans mutates its local log in place. Store an independent list so a
+                // rejected write cannot accidentally mutate our durable copy.
+                let copy = LogStateWithMetaData<FunctionalJournalEntry>(Log = ResizeArray(log.Log), WriteVector = log.WriteVector)
+                if CodecCapture.conflicts.TryRemove(grainId.Key.ToString()) |> fst then
+                    let previous = fst CodecCapture.records.[recordKey] :?> LogStateWithMetaData<FunctionalJournalEntry>
+                    copy.Log <- ResizeArray(previous.Log)
+                    copy.Log.Add previous.Log.[0] // competing writer repeats the first +1
+                    copy.WriteVector <- previous.WriteVector
+                    copy.FlipBit "competing" |> ignore
+                    CodecCapture.records.[recordKey] <- copy, etag
+                    raise (InconsistentStateException "competing append")
+                CodecCapture.records.[recordKey] <- copy, etag
+            | _ -> CodecCapture.records.[recordKey] <- state, etag
             grainState.ETag <- etag
             grainState.RecordExists <- true
             Task.CompletedTask
@@ -219,17 +239,39 @@ type JsonLogJournalActor = private JsonLogJournalActor of unit
 [<NoEquality; NoComparison>]
 type JsonJournalApi =
     { add: int -> Task<unit>
+      tryAdd: int -> Task<bool>
+      submitAndConfirm: int -> Task<unit>
+      addBatch: int list -> Task<unit>
       total: unit -> Task<int>
       goAway: unit -> Task<unit> }
 
 type JsonJournalState = { Total: int }
-type JsonJournalEvent = Added of int
+type JsonJournalEvent = Added of int | AddedBytes of byte[]
+
+let private applyJournalEvent state event =
+    let amount =
+        match event with
+        | Added value -> value
+        | AddedBytes bytes -> int bytes.[0]
+    { Total = state.Total + amount }
+
+let private submitAndConfirm (context: FunctionalGrainContext<'Actor, string>) (_: JsonJournalState) amount =
+    task {
+        let bytes = [| byte amount |]
+        context.raiseEvent (AddedBytes bytes)
+        // The handler owns this array. A CAS retry must use the submitted bytes.
+        bytes.[0] <- 42uy
+        do! context.confirmEvents ()
+        return [], ()
+    }
 
 [<Sealed>]
 type private TaggedJournalStateConverter() =
     inherit JsonConverter<JsonJournalState>()
 
     override _.Write(writer: Utf8JsonWriter, value: JsonJournalState, _options: JsonSerializerOptions) =
+        if value.Total = 13 then
+            raise (JsonException "Cannot encode a total of thirteen.")
         writer.WriteStringValue $"total:{value.Total}"
 
     override _.Read
@@ -262,7 +304,7 @@ let private jsonJournalContract =
 let private jsonJournalDefinition =
     journaledGrainFor jsonJournalContract {
         initialEventState (fun (_: string) -> { Total = 0 })
-        apply (fun state (Added amount) -> { Total = state.Total + amount })
+        apply applyJournalEvent
         logProvider "CodecJournal"
         journalStorage "CodecStore"
         stateSchema (FunctionalSchema.current<JsonJournalState> 7)
@@ -273,6 +315,12 @@ let private jsonJournalDefinition =
             Task.FromResult(()))
 
         handle (_.add) (fun _ _ amount -> task { return [ Added amount ], () })
+        handle (_.tryAdd) (fun context _ amount -> task {
+            let! accepted = context.raiseConditionalEvent (Added amount)
+            return [], accepted
+        })
+        handle (_.submitAndConfirm) submitAndConfirm
+        handle (_.addBatch) (fun _ _ amounts -> task { return List.map Added amounts, () })
         handle (_.total) (fun _ state () -> task { return [], state.Total })
 
         handle (_.goAway) (fun context _ () ->
@@ -293,13 +341,24 @@ let private jsonLogJournalContract =
 let private jsonLogJournalDefinition =
     journaledGrainFor jsonLogJournalContract {
         initialEventState (fun (_: string) -> { Total = 0 })
-        apply (fun state (Added amount) -> { Total = state.Total + amount })
+        apply applyJournalEvent
         logProvider "CodecJournalLog"
         journalStorage "CodecStore"
         stateSchema (FunctionalSchema.current<JsonJournalState> 7)
         eventSchema (FunctionalSchema.current<JsonJournalEvent> 9)
 
+        onActivate (fun context _ ->
+            Activations.bump $"log:{context.key}"
+            Task.FromResult(()))
+        onTentativeStateChanged (fun context state -> CodecCapture.tentative.Enqueue(context.key, state.Total))
+
         handle (_.add) (fun _ _ amount -> task { return [ Added amount ], () })
+        handle (_.tryAdd) (fun context _ amount -> task {
+            let! accepted = context.raiseConditionalEvent (Added amount)
+            return [], accepted
+        })
+        handle (_.submitAndConfirm) submitAndConfirm
+        handle (_.addBatch) (fun _ _ amounts -> task { return List.map Added amounts, () })
         handle (_.total) (fun _ state () -> task { return [], state.Total })
 
         handle (_.goAway) (fun context _ () ->
@@ -376,6 +435,13 @@ let ``JSON state and journal survive reactivation codec migration and corrupt vi
         CodecCapture.reset ()
         let journalKey = $"journal-{Guid.NewGuid():N}"
         let logJournalKey = $"journal-log-{Guid.NewGuid():N}"
+        let conflicts =
+            [ for mode in [ "returned"; "conditional"; "explicit"; "valid"; "mutable" ] ->
+                  mode, $"{mode}-{Guid.NewGuid():N}" ]
+        let expected = function
+            | "valid" -> 15
+            | "mutable" -> 18
+            | _ -> 11
         let corruptKey = $"corrupt-{Guid.NewGuid():N}"
 
         let firstBuilder = TestClusterBuilder 1s
@@ -417,6 +483,42 @@ let ``JSON state and journal survive reactivation codec migration and corrupt vi
             do! logJournalApi.add 6
             let! logTotalBefore = logJournalApi.total ()
             Assert.Equal(11, logTotalBefore)
+
+            // The event is encodable but its resulting view is not. LogStorage
+            // must reject it before the durable append, including on replay.
+            for api in [ logJournalApi; journalApi ] do
+                let! rejected = Assert.ThrowsAnyAsync<Exception>(fun () -> api.add 2 :> Task)
+                Assert.Contains("thirteen", rejected.ToString())
+                // 11 -> 12 -> 13 -> 14: even though the final value is encodable,
+                // replay must be able to materialize every intermediate view.
+                let! badBatch = Assert.ThrowsAnyAsync<Exception>(fun () -> api.addBatch [ 1; 1; 1 ] :> Task)
+                Assert.Contains("thirteen", badBatch.ToString())
+                let! afterRejection = api.total ()
+                Assert.Equal(11, afterRejection)
+
+            for mode, key in conflicts do
+                let api = jsonLogJournalRef firstCluster.Client key
+                do! api.addBatch [ 1; 9 ]
+                // The original prefix permits +2. Another writer advances 10 to 11
+                // before our CAS. Retrying +2 blindly would persist an unreadable 13.
+                CodecCapture.conflicts.[key] <- ()
+                match mode with
+                | "conditional" ->
+                    let! accepted = api.tryAdd 2
+                    Assert.False accepted
+                | "valid" -> do! api.add 4
+                | "mutable" -> do! api.submitAndConfirm 7
+                | _ ->
+                    let append = if mode = "explicit" then api.submitAndConfirm else api.add
+                    let! rejected = Assert.ThrowsAnyAsync<Exception>(fun () -> append 2 :> Task)
+                    Assert.Contains("thirteen", rejected.ToString())
+                Assert.False(CodecCapture.conflicts.ContainsKey key)
+                let! total = api.total ()
+                Assert.Equal(expected mode, total)
+                Assert.Equal(1, Activations.count $"log:{key}")
+                if mode = "conditional" then
+                    let observed = CodecCapture.tentative |> Seq.filter (fst >> (=) key) |> Seq.map snd |> Seq.toList
+                    Assert.Equal<int list>([ 1; 10; 12; 11 ], observed)
         finally
             firstCluster.StopAllSilos()
             firstCluster.Dispose()
@@ -430,6 +532,10 @@ let ``JSON state and journal survive reactivation codec migration and corrupt vi
         migratedCluster.Deploy()
 
         try
+            for mode, key in conflicts do
+                let! total = (jsonLogJournalRef migratedCluster.Client key).total ()
+                Assert.Equal(expected mode, total)
+
             let journalApi = jsonJournalRef migratedCluster.Client journalKey
             let! migratedTotal = journalApi.total ()
             Assert.Equal(11, migratedTotal)

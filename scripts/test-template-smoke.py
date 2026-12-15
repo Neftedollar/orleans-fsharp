@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,12 @@ SPEC = importlib.util.spec_from_file_location("check_template_smoke", CHECKER_PA
 assert SPEC is not None and SPEC.loader is not None
 CHECKER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECKER)
+
+STAGING_PATH = Path(__file__).with_name("stage-release-template.py")
+STAGING_SPEC = importlib.util.spec_from_file_location("stage_release_template", STAGING_PATH)
+assert STAGING_SPEC is not None and STAGING_SPEC.loader is not None
+STAGING = importlib.util.module_from_spec(STAGING_SPEC)
+STAGING_SPEC.loader.exec_module(STAGING)
 
 EXPECTED_LINES = (
     "--- Functional Counter Grain Demo ---",
@@ -55,6 +62,28 @@ class TemplateSmokeTranscriptTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             CHECKER.check_transcript("\n".join(lines))
+
+
+class ReleaseTemplateStagingTests(unittest.TestCase):
+    def test_pins_nested_version_after_preserved_comment(self) -> None:
+        source_xml = """<Project><ItemGroup>
+          <PackageReference Include="Orleans.FSharp">
+            <!-- Keep the range in source, pin it in staged output. -->
+            <Version>5.*</Version>
+          </PackageReference>
+        </ItemGroup></Project>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            (source / "Sample.fsproj").write_text(source_xml, encoding="utf-8")
+            staged = Path(tmp) / "staged"
+
+            STAGING.stage(source, staged, "5.1.0-ci.1")
+
+            result = (staged / "Sample.fsproj").read_text(encoding="utf-8")
+            self.assertIn("<!-- Keep the range in source, pin it in staged output. -->", result)
+            self.assertIn("<Version>[5.1.0-ci.1]</Version>", result)
+            self.assertEqual((source / "Sample.fsproj").read_text(encoding="utf-8"), source_xml)
 
 
 if __name__ == "__main__":

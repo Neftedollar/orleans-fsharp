@@ -15,6 +15,56 @@ open Orleans.FSharp
 type ITestObserver =
     inherit IGrainObserver
 
+type LeaseFactoryProxy() =
+    inherit System.Reflection.DispatchProxy()
+    let mutable deletes = 0
+    member _.Deletes = deletes
+    override _.Invoke(methodInfo, _) =
+        match methodInfo.Name with
+        | "CreateObjectReference" -> box { new ITestObserver }
+        | "DeleteObjectReference" -> deletes <- deletes + 1; null
+        | other -> invalidOp other
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private acquireLease factory =
+    let observer = { new ITestObserver }
+    WeakReference(observer), Observer.subscribe factory observer
+
+[<Fact>]
+let ``live subscription roots its observer and deletes the reference once`` () =
+    let factory = System.Reflection.DispatchProxy.Create<IGrainFactory, LeaseFactoryProxy>()
+    let weak, lease = acquireLease factory
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+    Assert.True(weak.IsAlive)
+    lease.Dispose()
+    lease.Dispose()
+    Assert.Equal(1, (factory :?> LeaseFactoryProxy).Deletes)
+
+[<Fact>]
+let ``a canceled callback removes its subscription`` () =
+    task {
+        let manager = FSharpObserverManager<ITestObserver>(TimeSpan.FromHours 1.)
+        manager.Subscribe { new ITestObserver }
+        do! manager.Notify(fun _ -> Task.FromCanceled<unit>(System.Threading.CancellationToken(true)))
+        Assert.Equal(0, manager.Count)
+    }
+
+[<Fact>]
+let ``a failed callback cannot remove a renewed subscription`` () =
+    task {
+        let manager = FSharpObserverManager<ITestObserver>(TimeSpan.FromHours 1.)
+        let observer = { new ITestObserver }
+        manager.Subscribe observer
+        let gate = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let notification = manager.Notify(fun _ -> gate.Task)
+        manager.Subscribe observer
+        gate.SetException(InvalidOperationException())
+        do! notification
+        Assert.Equal(1, manager.Count)
+    }
+
 // --- Observer module type signature tests ---
 
 [<Fact>]

@@ -28,24 +28,12 @@ let private poll (deadlineSeconds: float) (probe: unit -> bool) =
         return satisfied
     }
 
-/// <summary>
-/// Reactivation only ever happens in response to an incoming call — Orleans' activation
-/// collector only deactivates idle activations, it never proactively reactivates anything — so
-/// detecting "the grain was collected and a later call reactivated it" requires each poll
-/// iteration to actually CALL the grain, not merely inspect local state.
-/// </summary>
-let private pollByCalling (deadlineSeconds: float) (call: unit -> Task<'T>) (probe: 'T -> bool) =
+// Polling the grain itself would refresh its idle period, preventing the very
+// collection under test. Wait for the per-grain disposal callback before reactivating.
+let private awaitCollection grainId =
     task {
-        let deadline = DateTime.UtcNow.AddSeconds deadlineSeconds
-        let! first = call ()
-        let mutable satisfied = probe first
-
-        while not satisfied && DateTime.UtcNow < deadline do
-            do! Task.Delay 200
-            let! observed = call ()
-            satisfied <- probe observed
-
-        return satisfied
+        let! disposed = poll 25.0 (fun () -> Phase5Probe.stageCount "dispose-instance" grainId > 0)
+        Assert.True(disposed, $"Idle activation {grainId} was not disposed")
     }
 
 [<Collection("Phase5Cluster")>]
@@ -320,21 +308,10 @@ type FunctionalPhase5Tests(fixture: Phase5ClusterFixture) =
             do! api.touch ()
             let activationsBefore = Phase5Probe.activationCount grainId
 
-            // Let several timer ticks accumulate, then wait past the HOST default collectionAge
-            // (this grain type declares no collectionAge override, so the stock host default —
-            // configured short in this fixture — governs it) with NO further calls at all, so
-            // the ticks are the only thing that could keep it alive.
-            let! _ = poll 5.0 (fun () -> Phase5Probe.timerTickCount grainId "poll" >= 5)
-            do! Task.Delay(Phase5Timing.HostCollectionAge + Phase5Timing.CollectionQuantum + Phase5Timing.CollectionQuantum)
-
-            // Reactivation only happens on a call, so the polling call here IS "a later call
-            // [that] reactivates" — it is issued only after the idle window above has elapsed.
-            let! recollected = pollByCalling 20.0 api.snapshot (fun _ -> Phase5Probe.activationCount grainId > activationsBefore)
-
-            Assert.True(
-                recollected,
-                "a KeepAlive=false timer must not keep the activation alive past its collection age"
-            )
+            do! awaitCollection grainId
+            Assert.True(Phase5Probe.timerTickCount grainId "poll" >= 5, "the timer must have fired repeatedly")
+            let! _ = api.snapshot ()
+            Assert.True(Phase5Probe.activationCount grainId > activationsBefore)
         }
 
     /// <remarks>"An active timer configured with KeepAlive = true extends the activation's lifetime."</remarks>
@@ -416,18 +393,11 @@ type FunctionalPhase5Tests(fixture: Phase5ClusterFixture) =
             do! api.writeNow "durable-marker"
             let activationsBefore = Phase5Probe.activationCount grainId
 
-            // Idle past collectionAge + a couple of scan quanta, with no calls at all.
-            do! Task.Delay(Phase5Timing.CollectionAge + Phase5Timing.CollectionQuantum + Phase5Timing.CollectionQuantum)
-
-            // Reactivation only happens on a call, so the polling call here IS "a later call
-            // [that] reactivates" — issued only after the idle window above has fully elapsed.
-            let! reactivated =
-                pollByCalling 20.0 api.snapshot (fun _ -> Phase5Probe.activationCount grainId > activationsBefore)
-
-            Assert.True(reactivated, "an idle activation past its collectionAge override must be collected")
+            do! awaitCollection grainId
 
             // Durable state reloads: the reactivation loaded the explicitly written record.
             let! snapshot = api.snapshot ()
+            Assert.True(Phase5Probe.activationCount grainId > activationsBefore)
             Assert.Equal("durable-marker", snapshot)
         }
 
@@ -451,14 +421,10 @@ type FunctionalPhase5Tests(fixture: Phase5ClusterFixture) =
             Assert.Equal("in-memory-only", before)
 
             let activationsBefore = Phase5Probe.activationCount grainId
-            do! Task.Delay(Phase5Timing.CollectionAge + Phase5Timing.CollectionQuantum + Phase5Timing.CollectionQuantum)
-
-            let! reactivated =
-                pollByCalling 20.0 api.snapshot (fun _ -> Phase5Probe.activationCount grainId > activationsBefore)
-
-            Assert.True(reactivated, "an idle ephemeral activation past its collectionAge override must be collected")
+            do! awaitCollection grainId
 
             let! after = api.snapshot ()
+            Assert.True(Phase5Probe.activationCount grainId > activationsBefore)
             Assert.Equal("", after)
         }
 
@@ -470,19 +436,18 @@ type FunctionalPhase5Tests(fixture: Phase5ClusterFixture) =
     [<Fact>]
     member _.``a custom registered TimeProvider stays authoritative over utcNow``() =
         task {
-            let fixedInstant = DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero)
-            let api = fixture.Context(key "clock")
-
-            settableTimeProvider.Set fixedInstant
-
-            try
-                let! observed = api.clock ()
-                Assert.Equal(fixedInstant, observed)
-            finally
-                // Momentary override only: the same TimeProvider instance is registered for the
-                // whole silo, and Orleans' own scheduling (activation collector, timers,
-                // reminders) depends on it advancing in real time for the rest of this fixture.
-                settableTimeProvider.Reset()
+            let builder = TestClusterBuilder 1s
+            builder.AddSiloBuilderConfigurator<Phase5ClockConfigurator>() |> ignore
+            builder.AddClientBuilderConfigurator<Phase5ClientConfigurator>() |> ignore
+            let cluster = builder.Build()
+            use _cleanup =
+                { new IDisposable with
+                    member _.Dispose() =
+                        try cluster.StopAllSilos()
+                        finally cluster.Dispose() }
+            do! cluster.DeployAsync()
+            let! observed = (contextRef cluster.Client (key "clock")).clock ()
+            Assert.Equal(clockInstant, observed)
         }
 
     /// <remarks>

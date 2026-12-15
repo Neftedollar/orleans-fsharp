@@ -13,6 +13,7 @@ open System
 open System.Collections.Concurrent
 open System.Collections.Generic
 open System.IO
+open System.Threading
 open System.Threading.Tasks
 open Microsoft.Extensions.Configuration
 open Microsoft.Extensions.DependencyInjection
@@ -152,6 +153,8 @@ let private missingCustomStorageDefinition =
 [<NoEquality; NoComparison>]
 type SnapshotNoteApi =
     { append: string list -> Task<int>
+      submit: string -> Task<unit>
+      confirm: unit -> Task<unit>
       snapshot: unit -> Task<unit>
       forceAppend: string -> Task<int>
       clear: unit -> Task<unit>
@@ -189,6 +192,13 @@ type private StoragePlan =
 [<Sealed>]
 type private SnapshotJournalStorage() =
     let gate = obj ()
+    let pending = ConcurrentDictionary<string, TaskCompletionSource<unit> * TaskCompletionSource<unit>>()
+    let confirmations = ConcurrentDictionary<string, TaskCompletionSource<bool>>()
+    let returning = ConcurrentDictionary<string, TaskCompletionSource<unit>>()
+    let clearStarted = ConcurrentDictionary<string, TaskCompletionSource<unit>>()
+    let clearPaused = ConcurrentDictionary<string, TaskCompletionSource<unit> * TaskCompletionSource<unit>>()
+    let clearCancelled = ConcurrentDictionary<string, TaskCompletionSource<unit>>()
+    let clearFinished = ConcurrentDictionary<string, TaskCompletionSource<unit>>()
     let values = Dictionary<string, StoredSnapshotJournal>(StringComparer.Ordinal)
     let plans = Dictionary<string, StoragePlan>(StringComparer.Ordinal)
 
@@ -220,6 +230,60 @@ type private SnapshotJournalStorage() =
             let plan = newPlan ()
             plans.Add(key, plan)
             plan
+
+    member _.PauseNextConfirmation(grainTypeName: string, key: string) =
+        let entered = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let release = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        pending.[storageKey grainTypeName key] <- entered, release
+        let confirming = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+        confirmations.[key] <- confirming
+        entered.Task, confirming.Task, release
+
+    member _.ObserveConfirmation(key: string, confirmation: Task) =
+        match confirmations.TryRemove key with
+        | true, observed -> observed.SetResult(not confirmation.IsCompleted)
+        | _ -> ()
+
+    member _.WatchClear(key: string) =
+        let started = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        clearStarted.[key] <- started
+        started.Task
+
+    member _.WatchReturn(key: string) =
+        let returned = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        returning.[key] <- returned
+        returned.Task
+
+    member _.OnReturn(key: string) =
+        match returning.TryRemove key with
+        | true, returned -> returned.SetResult()
+        | _ -> ()
+
+    member _.WatchClearCompletion(key: string) =
+        let finished = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        clearFinished.[key] <- finished
+        finished.Task
+
+    member this.PauseClear(key: string) =
+        let entered = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let cancelled = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let release = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        clearPaused.[key] <- entered, release
+        clearCancelled.[key] <- cancelled
+        entered.Task, cancelled.Task, release, this.WatchClearCompletion key
+
+    member _.FinishClear(key: string) =
+        match clearFinished.TryRemove key with
+        | true, finished -> finished.SetResult()
+        | _ -> ()
+
+    member _.ObserveClear(key: string, token: CancellationToken) =
+        match clearStarted.TryRemove key with
+        | true, started -> started.SetResult()
+        | _ -> ()
+        match clearCancelled.TryRemove key with
+        | true, cancelled -> token.Register(fun () -> cancelled.TrySetResult() |> ignore)
+        | _ -> Unchecked.defaultof<CancellationTokenRegistration>
 
     member _.FailReadPermanently(grainTypeName: string, key: string) =
         lock gate (fun () -> (planFor (storageKey grainTypeName key)).PermanentRead <- true)
@@ -393,7 +457,15 @@ type private SnapshotJournalStorage() =
                         Ok true)
 
             match outcome with
-            | Ok accepted -> Task.FromResult accepted
+            | Ok accepted ->
+                match pending.TryRemove(storageKey identity.GrainTypeName identity.Key) with
+                | true, (entered, release) ->
+                    task {
+                        entered.SetResult()
+                        do! release.Task
+                        return accepted
+                    }
+                | _ -> Task.FromResult accepted
             | Error error -> Task.FromException<bool> error
 
         member _.Clear(identity) =
@@ -418,7 +490,12 @@ type private SnapshotJournalStorage() =
                         Ok())
 
             match outcome with
-            | Ok() -> Task.CompletedTask
+            | Ok() ->
+                match clearPaused.TryRemove identity.Key with
+                | true, (entered, release) ->
+                    entered.SetResult()
+                    release.Task :> Task
+                | _ -> Task.CompletedTask
             | Error error -> Task.FromException error
 
 let private snapshotJournalStorage = SnapshotJournalStorage()
@@ -427,6 +504,7 @@ let private snapshotContract =
     grainContract<SnapshotNoteActor, string, SnapshotNoteApi> {
         grainType "journalhosting.snapshots"
         stringKey
+        alwaysInterleave (_.clear)
         readOnly (_.notes)
     }
 
@@ -475,15 +553,30 @@ let private snapshotDefinitionWithApply
         services.GetRequiredService<SnapshotJournalStorage>()
         :> IFunctionalJournalStorage<string, NoteState, NoteEvent>
 
-    let append (_: FunctionalGrainContext<'Actor, string>) (state: NoteState) (notes: string list) =
+    let append (context: FunctionalGrainContext<'Actor, string>) (state: NoteState) (notes: string list) =
         task {
             let events = notes |> List.map Noted
+            snapshotJournalStorage.OnReturn context.key
             return events, state.notes.Length + List.length events
         }
 
     let snapshot (context: FunctionalGrainContext<'Actor, string>) (_: NoteState) () =
         task {
             context.snapshotNow ()
+            return [], ()
+        }
+
+    let submit (context: FunctionalGrainContext<'Actor, string>) (_: NoteState) (note: string) =
+        task {
+            context.raiseEvent (Noted note)
+            return [], ()
+        }
+
+    let confirm (context: FunctionalGrainContext<'Actor, string>) (_: NoteState) () =
+        task {
+            let confirmation = context.confirmEvents ()
+            snapshotJournalStorage.ObserveConfirmation(context.key, confirmation)
+            do! confirmation
             return [], ()
         }
 
@@ -495,7 +588,12 @@ let private snapshotDefinitionWithApply
 
     let clear (context: FunctionalGrainContext<'Actor, string>) (_: NoteState) () =
         task {
-            do! context.clearJournal ()
+            let operation = context.clearJournal ()
+            use _registration = snapshotJournalStorage.ObserveClear(context.key, context.cancellationToken)
+            try
+                do! operation
+            finally
+                snapshotJournalStorage.FinishClear context.key
             return [], ()
         }
 
@@ -515,6 +613,8 @@ let private snapshotDefinitionWithApply
             logProvider providerName
             customStorage resolve
             handle (_.append) append
+            handle (_.submit) submit
+            handle (_.confirm) confirm
             handle (_.snapshot) snapshot
             handle (_.forceAppend) forceAppend
             handle (_.clear) clear
@@ -529,6 +629,8 @@ let private snapshotDefinitionWithApply
             customStorage resolve
             snapshotPolicy policyValue
             handle (_.append) append
+            handle (_.submit) submit
+            handle (_.confirm) confirm
             handle (_.snapshot) snapshot
             handle (_.forceAppend) forceAppend
             handle (_.clear) clear
@@ -885,6 +987,69 @@ let ``custom storage snapshots compact tails reload state and honor explicit pre
     }
 
 [<Fact>]
+let ``a returned batch joins the clear barrier before waiting for earlier explicit writes`` () =
+    task {
+        let builder = TestClusterBuilder 1s
+        builder.AddSiloBuilderConfigurator<SnapshotStorageSiloConfigurator>() |> ignore
+        builder.AddClientBuilderConfigurator<JournalHostingClientConfigurator>() |> ignore
+        use cluster = builder.Build()
+        do! cluster.DeployAsync()
+        let timeout = TimeSpan.FromSeconds 10.
+        let store = snapshotJournalStorage
+        let grainType = "journalhosting.snapshots"
+        try
+            let key = $"before-clear-{Guid.NewGuid():N}"
+            let api = FunctionalGrain.ref snapshotContract cluster.Client key
+            let entered, _, release = store.PauseNextConfirmation(grainType, key)
+            let returning = store.WatchReturn key
+            let clearing = store.WatchClear key
+            let! batch, reset =
+                task {
+                    try
+                        do! (api.submit "first").WaitAsync timeout
+                        do! entered.WaitAsync timeout
+                        let batch = api.append [ "before" ]
+                        do! returning.WaitAsync timeout
+                        let reset = api.clear ()
+                        do! clearing.WaitAsync timeout
+                        return batch, reset
+                    finally
+                        release.TrySetResult() |> ignore
+                }
+            let! _ = batch.WaitAsync timeout
+            do! reset.WaitAsync timeout
+            let struct (_, writes, clears) = store.Attempts(grainType, key)
+            Assert.Equal((2, 1), (writes, clears))
+            let! notes = api.notes ()
+            Assert.Empty notes
+
+            let other = $"during-clear-{Guid.NewGuid():N}"
+            let raw = FunctionalGrain.rawRef snapshotContract cluster.Client other
+            let blocked, _, resume = store.PauseNextConfirmation(grainType, other)
+            let draining = store.WatchClear other
+            let cancelledOnGrain = store.WatchClearCompletion other
+            use cancellation = new CancellationTokenSource()
+            try
+                do! (raw.api.submit "first").WaitAsync timeout
+                do! blocked.WaitAsync timeout
+                let reset = raw.callCancellable (_.clear) () cancellation.Token
+                do! draining.WaitAsync timeout
+                let! rejected = expectFailureWithin timeout (raw.api.append [ "during" ] :> Task)
+                Assert.Contains(messages rejected, fun message -> message.Contains "being cleared")
+                cancellation.Cancel()
+                let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(fun () -> reset.WaitAsync timeout :> Task)
+                // Client cancellation can complete before it reaches the grain.
+                do! cancelledOnGrain.WaitAsync timeout
+            finally
+                resume.TrySetResult() |> ignore
+            do! (raw.api.confirm ()).WaitAsync timeout
+            let! kept = raw.api.notes ()
+            Assert.Equal<string list>([ "first" ], kept)
+        finally
+            cluster.StopAllSilos()
+    }
+
+[<Fact>]
 let ``custom storage failures and manual snapshot conflicts terminate without losing durable state`` () =
     let builder = TestClusterBuilder 1s
     builder.AddSiloBuilderConfigurator<SnapshotStorageSiloConfigurator>() |> ignore
@@ -1002,6 +1167,99 @@ let ``custom storage failures and manual snapshot conflicts terminate without lo
             do! Task.Delay 750
             let! afterPermanentAppend = permanentAppend.notes ()
             Assert.Empty afterPermanentAppend
+
+            // Only explicit confirmation or a returned batch should wait for an explicit
+            // submission. An unrelated empty command must still see the confirmed prefix.
+            let gatedKey = $"gated-{Guid.NewGuid():N}"
+            let gated = FunctionalGrain.ref snapshotContract cluster.Client gatedKey
+            let entered, confirming, release =
+                snapshotJournalStorage.PauseNextConfirmation("journalhosting.snapshots", gatedKey)
+            let timeout = TimeSpan.FromSeconds 10.
+            let submit = gated.submit "pending"
+
+            let! confirmation =
+                task {
+                    try
+                        do! entered.WaitAsync timeout
+                        do! submit.WaitAsync timeout
+                        let! count = (gated.append []).WaitAsync timeout
+                        Assert.Equal(0, count)
+                        let! before = (gated.notes ()).WaitAsync timeout
+                        Assert.Empty before
+                        let confirmation = gated.confirm ()
+                        let! wasWaiting = confirming.WaitAsync timeout
+                        Assert.True(wasWaiting, "confirmEvents completed before the storage acknowledgement")
+                        return confirmation
+                    finally
+                        release.TrySetResult() |> ignore
+                }
+
+            do! confirmation.WaitAsync timeout
+            let! after = gated.notes ()
+            Assert.Equal<string list>([ "pending" ], after)
+
+            // Two explicit raises can both be pending when the old prefix loses a CAS.
+            // Revalidation must not reverse their order or drop the second submission.
+            let orderedKey = $"ordered-{Guid.NewGuid():N}"
+            let ordered = FunctionalGrain.ref snapshotContract cluster.Client orderedKey
+            snapshotJournalStorage.ConflictOnNextAppend("journalhosting.snapshots", orderedKey, Noted "external")
+            let started, _, allowRetry =
+                snapshotJournalStorage.PauseNextConfirmation("journalhosting.snapshots", orderedKey)
+            try
+                do! (ordered.submit "first").WaitAsync timeout
+                do! started.WaitAsync timeout
+                do! (ordered.submit "second").WaitAsync timeout
+            finally
+                allowRetry.TrySetResult() |> ignore
+            do! (ordered.confirm ()).WaitAsync timeout
+            let! persisted = ordered.notes ()
+            Assert.Equal<string list>([ "external"; "first"; "second" ], persisted)
+
+            // Start an interleaved reset during a lost CAS. The retry is part of
+            // the original append and must finish before Orleans drops the suffix.
+            let raceKey = $"clear-conflict-{Guid.NewGuid():N}"
+            let race = FunctionalGrain.ref snapshotContract cluster.Client raceKey
+            snapshotJournalStorage.ConflictOnNextAppend("journalhosting.snapshots", raceKey, Noted "winner")
+            let blocked, _, resume =
+                snapshotJournalStorage.PauseNextConfirmation("journalhosting.snapshots", raceKey)
+            let clearing = snapshotJournalStorage.WatchClear raceKey
+            let append = race.append [ "retry" ]
+            do! blocked.WaitAsync timeout
+            let clear = race.clear ()
+            try
+                do! clearing.WaitAsync timeout
+                Assert.False clear.IsCompleted
+            finally
+                resume.TrySetResult() |> ignore
+            let! _ = append.WaitAsync timeout
+            do! clear.WaitAsync timeout
+            let! cleared = race.notes ()
+            Assert.Empty cleared
+            let struct (_, attempts, clears) = snapshotJournalStorage.Attempts("journalhosting.snapshots", raceKey)
+            Assert.Equal((2, 1), (attempts, clears))
+
+            // Cancellation can finish Orleans' wait before its storage worker stops.
+            // A second write must not slip into the suffix being cleared.
+            let cancelKey = $"clear-cancel-{Guid.NewGuid():N}"
+            let raw = FunctionalGrain.rawRef snapshotContract cluster.Client cancelKey
+            let! _ = raw.api.append [ "original" ]
+            let clearingStorage, cancellationSeen, finish, finished = snapshotJournalStorage.PauseClear cancelKey
+            use cancellation = new CancellationTokenSource()
+            let cancellable = raw.callCancellable (_.clear) () cancellation.Token
+            try
+                do! clearingStorage.WaitAsync timeout
+                cancellation.Cancel()
+                do! cancellationSeen.WaitAsync timeout
+                let! rejected = expectFailureWithin timeout (raw.api.submit "lost" :> Task)
+                Assert.Contains(messages rejected, fun message -> message.Contains "being cleared")
+                Assert.False finished.IsCompleted
+            finally
+                finish.TrySetResult() |> ignore
+            let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(fun () -> cancellable.WaitAsync timeout :> Task)
+            do! finished.WaitAsync timeout
+            let! _ = raw.api.append [ "after" ]
+            let! restored = raw.api.notes ()
+            Assert.Equal<string list>([ "after" ], restored)
 
             let permanentManualSnapshotKey = $"permanent-manual-snapshot-{Guid.NewGuid():N}"
 

@@ -200,14 +200,16 @@ type internal FunctionalActivationState
 
     /// <summary>
     /// Step 3 of the activation order: initialize the ephemeral primary state and every attached
-    /// holder which reports no durable record. Initializers populate memory only; nothing here
-    /// writes storage.
+    /// holder which has neither a durable record nor a restored in-memory value. Initializers
+    /// populate memory only; nothing here writes storage.
     /// </summary>
     /// <param name="key">The activation's primary key, passed to each facet's and the primary state's initializer.</param>
     member _.Initialize(key: obj) =
         for facet in facets do
             if not (facet.Blueprint.RecordExists facet.Instance) then
-                facet.Blueprint.SetState facet.Instance (facet.Blueprint.Initialize key)
+                match facet.Instance with
+                | :? IFunctionalRehydratedFacet as migrated when migrated.WasRehydrated -> ()
+                | _ -> facet.Blueprint.SetState facet.Instance (facet.Blueprint.Initialize key)
 
         // A journaled definition has no in-memory cell to seed: its state is the fold of the
         // journal, which the log-view adaptor has already replayed by the time this runs.

@@ -2,6 +2,7 @@ namespace Orleans.FSharp.Testing
 
 open System
 open System.Collections.Generic
+open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Logging
 
 /// <summary>
@@ -135,11 +136,59 @@ type CapturingLoggerFactory() =
         /// <summary>No-op: this factory holds no unmanaged resources.</summary>
         member _.Dispose() = ()
 
+type private CaptureProvider(factory: ILoggerFactory) =
+    interface ILoggerProvider with
+        member _.CreateLogger(categoryName) = factory.CreateLogger(categoryName)
+        member _.Dispose() = ()
+
+type private CapturingWebLoggerFactory(original: ILoggerFactory, capture: ILoggerFactory) =
+    interface ILoggerFactory with
+        member _.CreateLogger(categoryName) =
+            let sink = original.CreateLogger(categoryName)
+            let recorder = capture.CreateLogger(categoryName)
+            { new ILogger with
+                member _.BeginScope<'TState>(state: 'TState) = sink.BeginScope(state)
+                member _.IsEnabled(level) = level <> LogLevel.None
+                member _.Log<'TState>(level, eventId, state: 'TState, error, format) =
+                    if level <> LogLevel.None then recorder.Log(level, eventId, state, error, format)
+                    if sink.IsEnabled(level) then sink.Log(level, eventId, state, error, format) }
+
+        member _.AddProvider(provider) = original.AddProvider(provider)
+        member _.Dispose() = () // DI owns the original registration, not the wrapper.
+
 /// <summary>
 /// Functions for capturing and asserting on log entries in tests.
 /// </summary>
 [<RequireQualifiedAccess>]
 module LogCapture =
+
+    let internal addTo (services: IServiceCollection) (factory: CapturingLoggerFactory) =
+        services.AddLogging(fun logging ->
+            logging.AddProvider(new CaptureProvider(factory)) |> ignore
+            // Keep capturing all levels without changing filtering for other providers.
+            logging.AddFilter<CaptureProvider>(null, LogLevel.Trace) |> ignore)
+        |> ignore
+
+    let internal addToWeb (services: IServiceCollection) (factory: CapturingLoggerFactory) =
+        let serviceType = typeof<ILoggerFactory>
+
+        match services |> Seq.tryFindBack (fun d -> d.ServiceType = serviceType && not d.IsKeyedService) with
+        | Some descriptor when descriptor.ImplementationType <> typeof<LoggerFactory> ->
+            // A custom factory may ignore registered providers. Keep it under a private key so
+            // DI still constructs and disposes it exactly as it did before decorating it.
+            let key = obj()
+            let original =
+                if not (isNull descriptor.ImplementationInstance) then
+                    ServiceDescriptor.KeyedSingleton(serviceType, key, descriptor.ImplementationInstance)
+                elif not (isNull descriptor.ImplementationFactory) then
+                    ServiceDescriptor.DescribeKeyed(serviceType, key, (fun sp _ -> descriptor.ImplementationFactory.Invoke(sp)), descriptor.Lifetime)
+                else
+                    ServiceDescriptor.DescribeKeyed(serviceType, key, descriptor.ImplementationType, descriptor.Lifetime)
+
+            services.[services.IndexOf descriptor] <- original
+            services.Add(ServiceDescriptor.Describe(serviceType, (fun sp ->
+                new CapturingWebLoggerFactory(sp.GetRequiredKeyedService<ILoggerFactory>(key), factory) :> obj), descriptor.Lifetime))
+        | _ -> addTo services factory
 
     /// <summary>
     /// Creates a new CapturingLoggerFactory for use in tests.

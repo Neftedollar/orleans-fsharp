@@ -2,8 +2,8 @@ namespace Orleans.FSharp.Testing
 
 open System
 open System.Threading.Tasks
-open Microsoft.Extensions.DependencyInjection
-open Microsoft.Extensions.Logging
+open Microsoft.Extensions.Configuration
+open Microsoft.Extensions.Hosting
 open Orleans
 open Orleans.Hosting
 open Orleans.TestingHost
@@ -30,98 +30,82 @@ type TestHarness =
 [<RequireQualifiedAccess>]
 module TestHarness =
 
-    /// <summary>
-    /// Silo configurator that adds memory storage and memory streams for testing.
-    /// </summary>
-    type private TestSiloConfigurator() =
-        interface ISiloConfigurator with
-            /// <summary>Adds memory grain storage, memory streams, and the PubSub store used by tests.</summary>
-            /// <param name="siloBuilder">The silo builder to configure.</param>
-            member _.Configure(siloBuilder: ISiloBuilder) =
-                siloBuilder.AddMemoryGrainStorageAsDefault() |> ignore
-                siloBuilder.AddMemoryGrainStorage("Default") |> ignore
-                siloBuilder.AddMemoryStreams("StreamProvider") |> ignore
-                siloBuilder.AddMemoryGrainStorage("PubSubStore") |> ignore
+    // TestCluster carries these sources to every silo it creates, including later
+    // additions and restarts. The callback never enters the configuration key space.
+    type private SiloConfigurationProvider(configure: ISiloBuilder -> unit) =
+        inherit ConfigurationProvider()
+        member _.Configure(silo) = configure silo
 
-    /// <summary>
-    /// Creates a TestHarness with a default in-memory configuration.
-    /// The harness includes memory grain storage, memory streams, and a log capture sink.
-    /// </summary>
-    /// <returns>A Task containing the initialized TestHarness.</returns>
-    let createTestCluster () : Task<TestHarness> =
+    type private SiloConfigurationSource(configure: ISiloBuilder -> unit) =
+        interface IConfigurationSource with
+            member _.Build(_) = SiloConfigurationProvider(configure)
+
+    let rec private tryFindSiloConfiguration (configuration: IConfiguration) =
+        match configuration with
+        | :? IConfigurationRoot as root ->
+            root.Providers
+            |> Seq.tryPick (function
+                | :? SiloConfigurationProvider as provider -> Some provider
+                | :? ChainedConfigurationProvider as chained -> tryFindSiloConfiguration chained.Configuration
+                | _ -> None)
+        | _ -> None
+
+    type private HarnessSiloConfigurator() =
+        interface IHostConfigurator with
+            member _.Configure(host) =
+                host.UseOrleans(fun context silo ->
+                    match tryFindSiloConfiguration context.Configuration with
+                    | Some provider -> provider.Configure(silo)
+                    | None -> invalidOp "TestHarness silo configuration source is missing.")
+                |> ignore
+
+    let internal configureDefaults (silo: ISiloBuilder) =
+        silo.AddMemoryGrainStorageAsDefault() |> ignore
+        silo.AddMemoryGrainStorage("Default") |> ignore
+        silo.AddMemoryStreams("StreamProvider") |> ignore
+        silo.AddMemoryGrainStorage("PubSubStore") |> ignore
+
+    // On the 10.1 support floor, only StopAllSilosAsync detaches the process-wide
+    // unhandled-exception handler. Always dispose, including after a failed start.
+    let internal stopCluster (cluster: TestCluster) =
         task {
-            let logFactory = new CapturingLoggerFactory()
-
-            let builder = TestClusterBuilder()
-            builder.Options.InitialSilosCount <- 1s
-            builder.AddSiloBuilderConfigurator<TestSiloConfigurator>() |> ignore
-
-            let cluster = builder.Build()
-            do! cluster.DeployAsync()
-
-            return
-                {
-                    Cluster = cluster
-                    Client = cluster.Client
-                    LogFactory = logFactory
-                }
+            if not (isNull cluster) then
+                try
+                    do! cluster.StopAllSilosAsync()
+                finally
+                    cluster.Dispose()
         }
 
-    /// <summary>The configuration captured for the next silo built by <see cref="CustomSiloConfigurator"/>.</summary>
-    type private SiloConfiguratorRef =
-        { Config: SiloConfig; LogFactory: CapturingLoggerFactory }
+    // Keep TestCluster's default silo creation so it wires the same in-memory
+    // transport into both the silo and the Orleans client.
+    let internal deploy (configure: ISiloBuilder -> unit) : Task<TestHarness> =
+        task {
+            let logFactory = new CapturingLoggerFactory()
+            let builder = TestClusterBuilder(1s)
+            builder.AddSiloBuilderConfigurator<HarnessSiloConfigurator>() |> ignore
+            let source =
+                SiloConfigurationSource(fun silo ->
+                    configure silo
+                    LogCapture.addTo silo.Services logFactory)
+            builder.ConfigureHostConfiguration(fun config -> config.Add(source) |> ignore) |> ignore
 
-    /// <summary>
-    /// Holds the <see cref="SiloConfiguratorRef"/> for the cluster currently being built, since
-    /// <see cref="CustomSiloConfigurator"/> is instantiated by Orleans with no way to pass it directly.
-    /// </summary>
-    let private mutableConfigRef = ref None
+            let cluster = builder.Build()
+            try
+                do! cluster.DeployAsync()
+                return { Cluster = cluster; Client = cluster.Client; LogFactory = logFactory }
+            with error ->
+                // A cleanup failure must not replace the original setup failure.
+                try do! stopCluster cluster with _ -> ()
+                return! Task.FromException<TestHarness>(error)
+        }
 
-    /// <summary>
-    /// Silo configurator that applies the <see cref="SiloConfig"/> captured in
-    /// <see cref="mutableConfigRef"/>. State travels through the ref cell because
-    /// <c>TestClusterBuilder.AddSiloBuilderConfigurator&lt;'T&gt;</c> only accepts types with a
-    /// parameterless constructor, so nothing can be passed to this type directly.
-    /// </summary>
-    type private CustomSiloConfigurator() =
-        interface ISiloConfigurator with
-            /// <summary>Applies the captured <see cref="SiloConfig"/> and registers the shared log factory, if one was set.</summary>
-            /// <param name="siloBuilder">The silo builder to configure.</param>
-            member _.Configure(siloBuilder: ISiloBuilder) =
-                match !mutableConfigRef with
-                | Some { Config = cfg; LogFactory = lf } ->
-                    SiloConfig.applyToSiloBuilder cfg siloBuilder
-                    siloBuilder.Services.AddSingleton<ILoggerFactory>(lf) |> ignore
-                | None -> ()
+    /// <summary>Creates a cluster with in-memory storage, streams, and silo log capture.</summary>
+    let createTestCluster () : Task<TestHarness> = deploy configureDefaults
 
-    /// <summary>
-    /// Creates a TestHarness with a custom SiloConfig applied.
-    /// The custom configuration is applied via SiloConfig.applyToSiloBuilder
-    /// instead of the default in-memory configurator.
-    /// </summary>
+    /// <summary>Creates a cluster using the supplied silo configuration and capturing its logs.</summary>
     /// <param name="config">The silo configuration to apply.</param>
-    /// <returns>A Task containing the initialized TestHarness.</returns>
     let createTestClusterWith (config: SiloConfig) : Task<TestHarness> =
-        task {
-            let logFactory = new CapturingLoggerFactory()
-
-            // Set the ref before building (thread-safe since we're single-threaded here)
-            mutableConfigRef := Some { Config = config; LogFactory = logFactory }
-
-            let builder = TestClusterBuilder()
-            builder.Options.InitialSilosCount <- 1s
-            builder.AddSiloBuilderConfigurator<CustomSiloConfigurator>() |> ignore
-
-            let cluster = builder.Build()
-            do! cluster.DeployAsync()
-
-            return
-                {
-                    Cluster = cluster
-                    Client = cluster.Client
-                    LogFactory = logFactory
-                }
-        }
+        deploy (SiloConfig.applyToSiloBuilder config)
 
     // ── FSharpGrain helpers ──────────────────────────────────────────
     // deprecated API self-reference (spec-003 deprecation pass)
@@ -237,8 +221,4 @@ module TestHarness =
     /// <param name="harness">The test harness to dispose.</param>
     /// <returns>A Task that completes when disposal is finished.</returns>
     let dispose (harness: TestHarness) : Task<unit> =
-        task {
-            if not (isNull (box harness.Cluster)) then
-                do! harness.Cluster.StopAllSilosAsync()
-                harness.Cluster.Dispose()
-        }
+        stopCluster harness.Cluster

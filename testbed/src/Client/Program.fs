@@ -52,7 +52,7 @@ let runStressTest () =
             |> ignore)
         |> ignore
 
-        let host = builder.Build()
+        use host = builder.Build()
         do! host.StartAsync()
         let factory = host.Services.GetRequiredService<IGrainFactory>()
         do! Task.Delay(5000)
@@ -62,24 +62,29 @@ let runStressTest () =
         // Typed grain handle factories — no per-grain interfaces needed
         let counter key = FSharpGrain.ref<CounterState, CounterCommand> factory key
         let chat key = FSharpGrain.ref<ChatState, ChatCommand> factory key
+        // Redis state outlives a client invocation. Each run checks a fresh set of grains.
+        let runId = Guid.NewGuid().ToString("N")
+        let runKey key = $"stress-{runId}-{key}"
+        let askCounter cmd key = counter (runKey key) |> FSharpGrain.ask<CounterState, CounterCommand, int> cmd
 
         // ============================================================
         // TEST 0: functional-runtime twin (spec 003) — same counter domain,
         // driven from this client-only process through the typed API record
-        // instead of FSharpGrain.ref + send. Deliberately small: the point is
+        // instead of FSharpGrain.ref + ask. Deliberately small: the point is
         // that a client process can call a functional grain at all, not throughput.
         // ============================================================
         printfn "TEST 0: functional-runtime counter twin (testbed.counter.functional)..."
-        let counterFn = CounterApi.ref factory "functional-smoke"
+        let counterFn = CounterApi.ref factory (runKey "functional-smoke")
 
         let! fn1 = counterFn.increment ()
         let! fn2 = counterFn.increment ()
         let! fn3 = counterFn.decrement ()
         let! fnValue = counterFn.value ()
 
-        printfn "  increment -> %d, increment -> %d, decrement -> %d, value -> %d %s"
-            fn1 fn2 fn3 fnValue
-            (if (fn1, fn2, fn3, fnValue) = (1, 2, 1, 1) then "OK" else "FAIL")
+        if (fn1, fn2, fn3, fnValue) <> (1, 2, 1, 1) then
+            failwithf "Unexpected functional counter replies: %A" (fn1, fn2, fn3, fnValue)
+
+        printfn "  increment -> %d, increment -> %d, decrement -> %d, value -> %d OK" fn1 fn2 fn3 fnValue
         printfn ""
 
         // ============================================================
@@ -91,7 +96,7 @@ let runStressTest () =
 
         let! _ =
             [| for i in 1..grainCount -> task {
-                let! _ = counter $"stress-counter-{i}" |> FSharpGrain.send Increment
+                let! _ = askCounter Increment $"counter-{i}"
                 return ()
             } |]
             |> Task.WhenAll
@@ -111,7 +116,7 @@ let runStressTest () =
         let! _ =
             [| for i in 1..callCount -> task {
                 let grainId = i % grainPool
-                let! _ = counter $"throughput-{grainId}" |> FSharpGrain.send Increment
+                let! _ = askCounter Increment $"throughput-{grainId}"
                 return ()
             } |]
             |> Task.WhenAll
@@ -129,15 +134,14 @@ let runStressTest () =
         let expectedPerGrain = callCount / grainPool
 
         for i in 0..grainPool - 1 do
-            let! state = counter $"throughput-{i}" |> FSharpGrain.send GetValue
-            let count = state.Count
+            let! count = askCounter GetValue $"throughput-{i}"
             if count = expectedPerGrain then correct <- correct + 1
             else
                 wrong <- wrong + 1
                 printfn "  MISMATCH: grain %d has %d (expected %d)" i count expectedPerGrain
 
         printfn "  RESULT: %d/%d correct" correct grainPool
-        if wrong > 0 then printfn "  WARNING: %d grains have wrong count" wrong
+        if wrong > 0 then failwithf "%d grains have wrong count" wrong
         printfn ""
 
         // ============================================================
@@ -149,13 +153,9 @@ let runStressTest () =
         let mutable silo2 = 0
 
         for i in 1..distCount do
-            let! state = counter $"dist-{i}" |> FSharpGrain.send GetSiloInfo
-            // GetSiloInfo returns the silo info as the result (boxed string),
-            // but with FSharpGrain.send the result is typed as CounterState.
-            // We need to use the raw HandleMessage for this pattern.
-            let grain = factory.GetGrain<IFSharpGrain>($"dist-{i}")
-            let! result = grain.HandleMessage(box GetSiloInfo)
-            let info = result :?> string
+            let! info =
+                counter (runKey $"dist-{i}")
+                |> FSharpGrain.ask<CounterState, CounterCommand, string> GetSiloInfo
             if info.Contains("silo1") then silo1 <- silo1 + 1
             else silo2 <- silo2 + 1
 
@@ -179,8 +179,10 @@ let runStressTest () =
                         { Sender = $"user-{msg}"
                           Text = $"Message {msg} in room {room}"
                           Timestamp = DateTime.UtcNow }
-                    let! _ = chat $"stress-room-{room}" |> FSharpGrain.send (Send chatMsg)
-                    ()
+                    let! accepted =
+                        chat (runKey $"room-{room}")
+                        |> FSharpGrain.ask<ChatState, ChatCommand, bool> (Send chatMsg)
+                    if not accepted then failwithf "Room %d rejected message %d" room msg
             } |]
             |> Task.WhenAll
 
@@ -189,9 +191,12 @@ let runStressTest () =
 
         // Verify random rooms
         for roomId in [ 1; 42; 250; 500 ] do
-            let! state = chat $"stress-room-{roomId}" |> FSharpGrain.send GetMessageCount
-            let count = state.Messages.Length
-            printfn "  Room %d: %d messages %s" roomId count (if count = msgsPerRoom then "OK" else "FAIL")
+            let! count =
+                chat (runKey $"room-{roomId}")
+                |> FSharpGrain.ask<ChatState, ChatCommand, int> GetMessageCount
+            if count <> msgsPerRoom then
+                failwithf "Room %d has %d messages (expected %d)" roomId count msgsPerRoom
+            printfn "  Room %d: %d messages OK" roomId count
 
         printfn ""
 
@@ -201,28 +206,28 @@ let runStressTest () =
         printfn "TEST 6: Burst — 5000 concurrent calls to single grain..."
         let burstCount = 5000
         let sw6 = Stopwatch.StartNew()
-        let burstHandle = counter "burst-target"
+        let burstHandle = counter (runKey "burst-target")
 
         let! _ =
             [| for _ in 1..burstCount -> task {
-                let! _ = burstHandle |> FSharpGrain.send Increment
+                let! _ = burstHandle |> FSharpGrain.ask<CounterState, CounterCommand, int> Increment
                 return ()
             } |]
             |> Task.WhenAll
 
         sw6.Stop()
-        let! burstState = burstHandle |> FSharpGrain.send GetValue
-        let burstCount' = burstState.Count
-        printfn "  DONE: %d calls in %dms, final count = %d (expected %d) %s"
+        let! burstCount' = burstHandle |> FSharpGrain.ask<CounterState, CounterCommand, int> GetValue
+        if burstCount' <> burstCount then
+            failwithf "Burst counter was %d (expected %d)" burstCount' burstCount
+        printfn "  DONE: %d calls in %dms, final count = %d (expected %d) OK"
             burstCount sw6.ElapsedMilliseconds burstCount' burstCount
-            (if burstCount' = burstCount then "OK" else "FAIL")
         printfn ""
 
         // ============================================================
         // SUMMARY
         // ============================================================
-        let totalGrains = grainCount + grainPool + distCount + roomCount + 1
-        let totalCalls = grainCount + callCount + distCount + totalMsgs + roomCount * 1 + burstCount
+        let totalGrains = grainCount + grainPool + distCount + roomCount + 2
+        let totalCalls = 4 + grainCount + callCount + grainPool + distCount + totalMsgs + 4 + burstCount + 1
         printfn "========================================"
         printfn " STRESS TEST COMPLETE"
         printfn "  Total grains: %d" totalGrains

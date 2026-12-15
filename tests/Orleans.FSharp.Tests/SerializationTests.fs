@@ -75,6 +75,23 @@ type TestCustomConverter() =
     override _.Write(writer, value, _options) =
         writer.WriteNumberValue(value / 10)
 
+type OptionOffsetConverter(offset: int) =
+    inherit JsonConverter<int option>()
+
+    override _.Read(reader, _typeToConvert, _options) =
+        Some(reader.GetInt32() + offset)
+
+    override _.Write(writer, value, _options) =
+        writer.WriteNumberValue(value.Value - offset)
+
+[<Fact>]
+let ``withConverters keeps the 5.1.0 option representation even with an overlapping converter`` () =
+    let options = Serialization.withConverters [ OptionOffsetConverter(1); OptionOffsetConverter(2) ]
+    let serializer = FSharpJsonGrainStorageSerializer(options) :> Orleans.Storage.IGrainStorageSerializer
+    let historical = System.BinaryData.FromString("42")
+    Assert.Equal<int option>(Some 42, serializer.Deserialize<int option>(historical))
+    Assert.Equal("42", serializer.Serialize(Some 42).ToString())
+
 [<Fact>]
 let ``withConverters creates new options with F# support`` () =
     let options = Serialization.withConverters []

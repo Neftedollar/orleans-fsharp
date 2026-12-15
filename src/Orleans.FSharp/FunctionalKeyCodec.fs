@@ -201,6 +201,11 @@ module internal KeyCodecs =
         if containsNul extension then
             fail ContractStage $"a {kind.OperationName} key extension must not contain a NUL character."
 
+        if not (roundTripsUtf8 extension) then
+            fail
+                ContractStage
+                $"a {kind.OperationName} key extension is not well-formed UTF-8: it carries an unpaired surrogate, which would collapse distinct keys onto one grain identity."
+
     /// <summary>Encode a Guid and extension into their native Orleans compound key representation.</summary>
     /// <param name="value">The Guid part of the compound key.</param>
     /// <param name="extension">The string extension part of the compound key.</param>

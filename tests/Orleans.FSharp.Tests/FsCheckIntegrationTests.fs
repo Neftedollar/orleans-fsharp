@@ -84,6 +84,16 @@ let ``stateMachineProperty detects broken invariant`` () =
     test <@ result = false @>
 
 [<Fact>]
+let ``stateMachineProperty rejects a transient violation even when the final state recovers`` () =
+    let valid = FsCheckHelpers.stateMachineProperty 0 applyBroken (fun s -> s >= 0) [ Remove; Reset ]
+    Assert.False valid
+
+[<Fact>]
+let ``stateMachineProperty checks the initial state before running commands`` () =
+    let valid = FsCheckHelpers.stateMachineProperty -1 applySimple (fun s -> s >= 0) [ Reset ]
+    Assert.False valid
+
+[<Fact>]
 let ``stateMachineProperty returns true for valid sequences`` () =
     let result =
         FsCheckHelpers.stateMachineProperty 0 applySimple (fun s -> s >= 0) [ Add; Add; Remove; Reset; Add ]
