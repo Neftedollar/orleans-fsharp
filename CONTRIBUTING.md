@@ -29,6 +29,35 @@ dotnet test
 
 The complete test suite must pass before submitting a pull request.
 
+### Check the documentation
+
+Edit guides in `docs/`. The homepage and comparison page live in `website/src/content/docs/`.
+From the repository root, update the website copies and the full text, then test the built HTML:
+
+```bash
+python3 scripts/check-docs-mirror.py --write
+python3 scripts/generate-llms-full.py
+npm ci --prefix website
+npm run build --prefix website
+python3 scripts/check-docs-links.py
+CHROME_CHANNEL=chrome npm run check:contrast --prefix website
+```
+
+The contrast check uses installed Chrome on CI. Alternatively, from `website/` run
+`npx playwright install chromium` and `npm run check:contrast` without `CHROME_CHANNEL`.
+
+The **Pack Once / Template Smoke** job compiles selected Markdown examples against the
+candidate packages and runs the standalone Counter. With the same local package directory,
+version and generated template solution, reproduce it from the repository root:
+
+```bash
+python3 scripts/test-template-smoke.py
+python3 scripts/check-docs-examples.py --packages "$packageDir" --version "$candidate" --template "$generatedSolution"
+```
+
+This checks the setup instructions and output without running shell commands from Markdown.
+It does not run every snippet or test a production storage provider.
+
 ## Code Style
 
 Orleans.FSharp follows idiomatic F# conventions:
