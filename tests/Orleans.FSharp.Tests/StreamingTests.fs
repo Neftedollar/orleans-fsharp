@@ -307,17 +307,21 @@ let ``task-seq cleanup does not wait forever for SubscribeAsync`` () =
         let unsubscribed =
             TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously)
 
+        // Ordering is the contract: disposal returns before the handle exists, then the
+        // late handle is removed. The guard is only a deadlock bound, not a 1 s latency SLA.
+        let guard = TimeSpan.FromSeconds 15.
         do!
             (StreamTaskSeqCleanup.dispose lifetime pending.Task (fun subscription ->
                 unsubscribed.TrySetResult subscription |> ignore
                 Task.CompletedTask))
-                .WaitAsync(TimeSpan.FromSeconds 1.0)
+                .WaitAsync(guard)
 
         Assert.True lifetimeToken.IsCancellationRequested
+        Assert.False pending.Task.IsCompleted
         test <@ not unsubscribed.Task.IsCompleted @>
 
-        pending.TrySetResult 42 |> ignore
-        let! removed = unsubscribed.Task.WaitAsync(TimeSpan.FromSeconds 1.0)
+        pending.SetResult 42
+        let! removed = unsubscribed.Task.WaitAsync(guard)
         test <@ removed = 42 @>
     }
 

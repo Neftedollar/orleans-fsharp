@@ -181,23 +181,32 @@ let ``shutdown timeout bounds a handler which ignores cancellation`` () =
     task {
         let handlerRelease =
             TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let handlerStarted =
+            TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously)
+        // The host owns the 100 ms deadline. This guard only catches a hung test, not
+        // the time it takes the test runner to schedule a continuation on a busy worker.
+        let guard = TimeSpan.FromSeconds 15.
 
         use host =
             HostBuilder()
             |> Shutdown.configureGracefulShutdown (TimeSpan.FromMilliseconds 100.0)
-            |> Shutdown.onShutdown (fun _ignoredToken -> handlerRelease.Task)
+            |> Shutdown.onShutdown (fun token ->
+                handlerStarted.SetResult token
+                handlerRelease.Task)
             |> _.Build()
 
         do! host.StartAsync()
 
         try
             let stopTask = host.StopAsync()
+            let! hostToken = handlerStarted.Task.WaitAsync(guard)
 
             let! _ =
                 Assert.ThrowsAnyAsync<OperationCanceledException>(
-                    Func<Task>(fun () -> stopTask.WaitAsync(TimeSpan.FromSeconds 2.0))
+                    Func<Task>(fun () -> stopTask.WaitAsync(guard))
                 )
 
+            Assert.True hostToken.IsCancellationRequested
             test <@ not handlerRelease.Task.IsCompleted @>
         finally
             // Let the detached callback finish so the test does not leave background work behind.
