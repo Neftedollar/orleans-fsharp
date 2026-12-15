@@ -163,9 +163,10 @@ view on *every* confirm, so it already behaves like a snapshot-only store and ke
 Application-controlled snapshots are available through Orleans' `CustomStorage` provider below.
 
 The adaptors also expose a **complete** clear (`ClearLogAsync`). The functional equivalent is
-`context.clearJournal()`: it removes confirmed and unconfirmed events and restores the
-`initialEventState` seed. It is a destructive reset, not truncation up to a selected version and
-not snapshotting.
+`context.clearJournal()`: it waits for in-flight appends, removes the journal and restores the
+`initialEventState` seed. It is a destructive reset, not truncation or snapshotting. During a
+reset, new submissions are rejected. Cancelling the caller's wait does not undo a storage
+operation already in progress; wait for the reset to finish before submitting again.
 
 ### Journal payload codec
 
@@ -392,16 +393,16 @@ candidate append and evaluate the predicate again.
 for the log-consistency provider to confirm them, and it does that **after the handler has
 returned and before the reply leaves the activation**. So:
 
-- A caller that received a reply is looking at state the provider has confirmed. There is no
-  "it will be written shortly" window a caller can observe.
-- A handler observes the journal as it was when the turn started. `context.journalVersion` is
-  the pre-turn version even for a handler that is about to raise three events, and the `state`
-  it was handed is the confirmed fold at that point — never a tentative one.
-- A handler that returns an empty event list performs **no storage write at all**. A query, or
-  a command the handler refused, leaves no trace and does not move the version.
-- Events raised by one handler are appended together. A later replay can never observe half of
-  them.
-- A handler that **throws** appends nothing: the events never leave its return value.
+- A successful acknowledged call has confirmed its **returned** events. Explicit
+  `context.raiseEvent` and `context.raiseEvents` calls submit separately; await
+  `context.confirmEvents ()` to guarantee their durability before replying.
+- The `state` argument is the confirmed fold when the handler starts. `context.journalVersion`
+  is a live read: returned events do not count yet, but explicit confirmation, a refresh or
+  another interleaved turn can advance it while the handler is running.
+- Returning `[]` performs no automatic append or confirmation. A plain query or refused command
+  does not wait for another callback's pending entries. An explicit snapshot request is separate.
+- The returned list is atomic. If the handler throws, no returned batch is appended.
+  Throwing does **not** undo events already submitted through the context.
 - A **one-way** operation appends and confirms in its own turn like any other, but its caller
   completed at the local acknowledgement, so it learns nothing about the outcome — including
   whether the append happened at all.
@@ -413,7 +414,7 @@ returned and before the reply leaves the activation**. So:
 The confirmation goes through Orleans' own adaptor, and its failure behaviour is Orleans', not
 this library's:
 
-- A storage failure does **not** fail the call. `PrimaryBasedLogViewAdaptor` records the issue,
+- A transient append failure does **not** immediately fail the call. `PrimaryBasedLogViewAdaptor` records the issue,
   retries, and keeps retrying — `UpdatePrimary` loops while the write reports no progress and
   never throws to the caller. The turn therefore *blocks* rather than throwing, and what the
   caller eventually observes is its own request timeout while the activation is still retrying.
@@ -436,10 +437,12 @@ this library's:
 
 A fold that throws is caught by Orleans' adaptors, logged, and skipped — the view simply does
 not advance, and the *event stays in the journal*, so every later activation replays it and
-skips it again. The runtime does not leave that in place. It folds the events over the confirmed
-state **before** anything is submitted, so a failing `apply` fails the call with nothing
-appended, and it re-raises a fold failure observed inside the adaptor rather than serving a state
-that is not the fold of its own journal.
+skips it again. Before submitting a batch, the runtime decodes the encoded events and folds
+them over the tentative state, which includes earlier explicit submissions. It also encodes and
+reads each intermediate view. If a step fails, the batch is not submitted. When a competing
+write changes the journal position, the runtime repeats these checks against the new prefix
+before retrying the events; it does not rerun the handler. A failure while replaying an
+existing journal prevents the activation from serving an incomplete view.
 
 ---
 
@@ -542,9 +545,10 @@ should explicitly confirm it.
 event and synchronizes the confirmed view with the latest global journal. It is not a read-only
 reload.
 
-`raiseConditional` and `raiseConditionalEvent` append at the journal's current confirmed
-position and confirm inside the turn. They can return `false` only when another interleaved turn
-moves that position first.
+`raiseConditional` and `raiseConditionalEvent` bind the append to the position at **submission**,
+including pending local events. They confirm inside the turn and return `false` instead of retrying
+if another writer moves that position. This does not compare against the version at handler entry:
+if the handler awaited other work, recheck its assumptions before submitting.
 
 `retrieveConfirmedEvents` preserves the provider's capabilities: `LogStorage` can return the
 half-open confirmed segment `[fromVersion, toVersion)`; `StateStorage` keeps only the folded

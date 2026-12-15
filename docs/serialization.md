@@ -250,8 +250,10 @@ let accountState =
     |> PersistentState.withSchema accountSchema
 ```
 
-Every stored envelope carries `SchemaVersion`. A read decodes the historical CLR type, executes
-each pure typed upcaster in order, and returns the current type. A write always stores
+Every stored envelope carries `SchemaVersion`. A read decodes the historical CLR type, then
+applies each typed upcaster in order. As in 5.1.0, each result passes through the selected
+write codec before the next step. Keep intermediate types serializable with that codec and
+test their stored representation, especially when changing formats. A write always stores
 `schema.CurrentVersion`. `FunctionalSchema.upcaster` advances by one; `upcasterTo n` permits an
 explicit numeric jump. A future stored version or a missing step fails before application code can
 use the value.
@@ -321,6 +323,26 @@ already written by several incompatible option sets under the shared `fsharp-jso
 distinguished after the fact; keep one reader compatible with all of it while migrating.
 Provider-wide `FSharpJsonGrainStorageSerializer` has no per-record codec tag, so changing its custom
 options remains a provider-format migration.
+
+`Serialization.withConverters` appends converters after the existing F# converter. To override
+an F# type, copy the JSON options and insert your converter at index zero. Treat this as a
+format change: use a new codec id and retain the old reader.
+
+### Nested options
+
+The default JSON format unwraps options: both `None` and `Some None` in an
+`int option option` become JSON `null`. If the distinction matters, use a tagged format with
+a new codec id:
+
+```fsharp
+let options = FSharpJson.options.WithUnwrapOption(false).ToJsonSerializerOptions()
+let nestedOptionsCodec =
+    FunctionalPersistenceCodec.CreateFSharpJson("nested-options-v2", options)
+        .WithReadCodec(FunctionalPersistenceCodec.FSharpJson)
+```
+
+The old reader keeps existing data readable, but cannot recover which value produced an
+ambiguous `null`. Deploy readers for the new id before enabling new writers.
 
 ## Explicit generalized serializers
 

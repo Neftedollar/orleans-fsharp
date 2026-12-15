@@ -1,28 +1,40 @@
 ---
 title: "Release and Production Status"
-description: "Orleans.FSharp 5.1.0 release status and verified production boundaries."
+description: "Orleans.FSharp 5.1.1 release status and verified production boundaries."
 ---
 
 # Release and Production Status
 
-This page documents Orleans.FSharp 5.1.0 (release date: 15 December 2026), its verified
+This page documents Orleans.FSharp 5.1.1 (release date: 15 December 2026), its verified
 compatibility boundaries, and the status of earlier release lines. Package availability is
-listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.0).
+listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.1).
 
 ## Release channels
 
 | Channel | Status | Use it for |
 |---|---|---|
-| Orleans.FSharp `5.1.0` | Current release | New applications and production evaluation |
-| Orleans.FSharp `5.0.2` | Previous stable release | Applications on the 5.0 line |
+| Orleans.FSharp `5.1.1` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.1.0` | Superseded | First release with stream start positions |
+| Orleans.FSharp `5.0.2` | Previous stable line | Applications on the 5.0 line |
 | Orleans.FSharp `5.0.1` | Superseded | First template with the startup correction |
 | Orleans.FSharp `5.0.0` | Superseded | Existing applications; its project template has the startup defect documented below |
 | Orleans.FSharp `4.1.0` | Superseded stable line | Existing applications preparing a 5.0 migration |
 | Legacy authoring models | Archived and unsupported | Migration reference for existing applications only |
 
-The current documentation describes 5.1.0. Use the `v5.1.0` tag for immutable release
+The current documentation describes 5.1.1. Use the `v5.1.1` tag for immutable release
 documentation. Applications remaining on 4.1 should use the documentation at the `v4.1.0`
 tag while planning their migration.
+
+### 5.1.1 reliability fixes
+
+Before appending, the runtime validates the encoded events and each intermediate journal
+view. After a competing write, it rechecks the original event bytes against the new state.
+A conditional append still returns `false` instead of retrying. Journal resets wait for
+in-flight writes and reject new submissions until the reset finishes.
+
+The patch also preserves unwritten state on activation migration and keeps a renewed
+observer subscription alive if an older delivery fails. The public API, wire format and
+Orleans package minimum are unchanged. This update does not repair existing invalid records.
 
 ### 5.1.0 stream start positions
 
@@ -51,7 +63,7 @@ The Legacy archive receives no new Legacy release line, features, compatibility 
 fixes. New applications should use `grainContract`, `grainFor`, `journaledGrainFor`, typed API
 records, and `FunctionalGrain.ref`.
 
-## Production boundaries in 5.1.0
+## Production boundaries in 5.1.1
 
 ### The 5.0.0 project template needs a one-line contract correction
 
@@ -98,7 +110,7 @@ that subscription when enumeration ends, including early exit.
 
 ### Functional persistence payloads are bounded per codec
 
-Orleans.FSharp 5.1.0 defaults to **16 MiB** for one encoded functional state value, journal event, or
+Orleans.FSharp 5.1.1 defaults to **16 MiB** for one encoded functional state value, journal event, or
 snapshot. Enveloped payloads are checked before decoding and before writing. Direct binary state
 keeps its old provider schema: its logical Orleans encoding is checked after the provider loads
 the value and before each explicit write. Pre-decode protection for that direct format belongs to

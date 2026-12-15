@@ -5,7 +5,7 @@ description: "Quick reference for the public modules, types, and functions in Or
 
 # API Reference
 
-> This reference describes Orleans.FSharp 5.1.0 (release date: 15 December 2026). See
+> This reference describes Orleans.FSharp 5.1.1 (release date: 15 December 2026). See
 > [Release and Production Status](/orleans-fsharp/release-status/) for verified production boundaries.
 
 **Quick reference for the public modules, types, and functions in Orleans.FSharp.**
@@ -164,7 +164,7 @@ Passed to every handler, hook, timer, reminder, and stream callback.
 | `delayDeactivation(span)` | `TimeSpan -> unit` | Postpone idle collection |
 | `persistentState(ref)` | `PersistentStateRef<'S> -> IPersistentState<'S>` | Look up an attached persistent-state facet |
 | `transactionalState(ref)` | `TransactionalStateRef<'S> -> FunctionalTransactionalState<'S>` | Look up an attached transactional facet |
-| `journalVersion` | `int` | The confirmed journal length, as it was when the turn started |
+| `journalVersion` | `int` | The confirmed journal length at the time of the read |
 | `journalState<'S>()` | `unit -> 'S` | Current confirmed view |
 | `journalTentativeState<'S>()` | `unit -> 'S` | Confirmed view plus submitted events |
 | `unconfirmedEvents<'E>()` | `unit -> 'E list` | Locally submitted, unconfirmed suffix |
@@ -896,7 +896,7 @@ the public `AllowAsync` suppression attribute; installing it alone does not run 
 [Analyzers guide](/orleans-fsharp/analyzers/).
 
 ```bash
-dotnet add package Orleans.FSharp.Analyzers --version 5.1.0
+dotnet add package Orleans.FSharp.Analyzers --version 5.1.1
 ```
 
 ### Diagnostics

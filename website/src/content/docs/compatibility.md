@@ -7,7 +7,7 @@ description: "Supported Orleans versions, the 10.4.2 compatibility update, and n
 
 **Supported version policy, verified runtimes, and relevant changes in new Orleans releases.**
 
-Orleans.FSharp 5.1.0 (15 December 2026) supports Orleans 10.1.0 through 10.4.2.
+Orleans.FSharp 5.1.1 (15 December 2026) supports Orleans 10.1.0 through 10.4.2.
 The new stream start controls are optional. They do not change the functional grain wire format.
 See [Release and Production Status](/orleans-fsharp/release-status/).
 
@@ -26,7 +26,7 @@ current event-sourcing surface uses `JournaledGrain.ClearLogAsync`, which is abs
 | 10.0.x | Not supported | Missing an API required by the current Orleans.FSharp assemblies |
 | 10.1.0 | Supported floor | The version used to compile packages and one end of the CI matrix |
 | 10.3.1 | Previous compatibility target | Covered by the 5.0.1 release checks |
-| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.1.0 |
+| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.1.1 |
 
 The package floor moves when the assemblies require a newer Orleans API for normal operation.
 Optional newer-runtime features may instead use a capability check and a clear unsupported-runtime

@@ -8,10 +8,10 @@
 
 ## Start a new current-API project
 
-Install the Orleans.FSharp 5.1.0 template:
+Install the Orleans.FSharp 5.1.1 template:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 ```
 

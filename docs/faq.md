@@ -37,7 +37,7 @@ The returned value has the exact API-record type.
 
 ## Which Orleans versions are supported?
 
-Orleans.FSharp 5.1.0 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
+Orleans.FSharp 5.1.1 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
 positions and provider defaults require Orleans 10.4+ without raising the package
 minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
 [Orleans Compatibility](compatibility.md) for release-specific notes and verification boundaries.
@@ -69,7 +69,7 @@ implemented, and the wrapper preserves that behavior.
 
 ## Are DurableGrain, Microsoft.Orleans.Journaling, and Durable Jobs included?
 
-Not in the Orleans.FSharp 5.1.0 release. They are intentionally deferred; the journaled
+Not in the Orleans.FSharp 5.1.1 release. They are intentionally deferred; the journaled
 functional grain is built over Orleans log-consistency providers. Experimental journaling support
 can be isolated in a future opt-in subpackage instead of making the stable package depend on it.
 
@@ -86,7 +86,7 @@ The Dashboard activation table displays the functional manifest type, for exampl
 ## How do I start a project?
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.0
+dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 ```
 

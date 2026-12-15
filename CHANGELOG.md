@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-15
+
+### Fixed
+
+- Validate journal events and every intermediate encoded view before appending. Recheck a
+  batch after a competing write, and never serve a view that skipped a durable event.
+- Keep pending appends and their retries out of an in-progress journal reset, even if the
+  caller cancels. Reuse the original event bytes when retrying a rejected write.
+- Preserve unwritten persistent state across activation migration and validate migration paths
+  before applying them. Keep the 5.1.0 JSON converter precedence and schema normalization.
+- Register native F# serializers when available and reject compound keys that would collapse
+  to the same UTF-8 identifier.
+- Protect renewed observer subscriptions from stale delivery failures, retain live observer
+  targets, and finish timer cleanup even when one disposal fails.
+- Isolate test clusters and capture silo logs alongside existing providers. Check state-machine
+  invariants at the initial state and every transition.
+- Fix relative generator inputs, template version staging and the stress-test client.
+
 ## [5.1.0] - 2026-12-15
 
 ### Added
