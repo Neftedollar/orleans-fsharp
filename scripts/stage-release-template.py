@@ -65,7 +65,7 @@ def stage(source: Path, output: Path, version: str) -> None:
                     (
                         child
                         for child in element
-                        if child.tag.rsplit("}", 1)[-1] == "Version"
+                        if isinstance(child.tag, str) and child.tag.rsplit("}", 1)[-1] == "Version"
                     ),
                     None,
                 )
