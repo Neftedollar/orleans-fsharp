@@ -22,13 +22,16 @@ open Orleans.FSharp
 type CounterActor = private CounterActor of unit
 
 [<NoEquality; NoComparison>]
-type CounterApi = { increment: unit -> Task<int> }
+type CounterApi =
+    { increment: unit -> Task<int>
+      value: unit -> Task<int> }
 
 let counterContract =
     grainContract<CounterActor, string, CounterApi> {
         grainType "counter"
         version 1
         stringKey
+        readOnly (_.value)
     }
 
 let increment (grainFactory: Orleans.IGrainFactory) =
@@ -49,7 +52,10 @@ minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
 
 ## Does event sourcing support snapshots?
 
-Yes. `journaledGrainFor` supports Orleans log-consistency providers and typed custom storage. Snapshot policy can be configured globally and overridden per grain definition; the definition-level policy wins.
+Application-controlled snapshots require Orleans `CustomStorage` and a typed
+`IFunctionalJournalStorage` implementation. A per-definition snapshot policy overrides the
+silo default unless it is `Inherit`. `StateStorage` keeps the latest view without history;
+`LogStorage` replays the full log. See [Custom storage and snapshots](/orleans-fsharp/event-sourcing/#custom-storage-and-snapshots).
 
 ## Do streams, broadcasts, timers, and reminders work on journaled grains?
 
@@ -57,11 +63,9 @@ Yes. Journaled definitions support `onStream`, `onBroadcast`, `onTimer`, and `on
 
 ## Can a functional grain survive a rolling update and schema change?
 
-Transport versions participate in native Orleans routing, and the integration suite runs separate
-N/N+1 silo binaries plus rollback. Durable compatibility is configured separately:
-`PersistentState.withSchema`, journal `stateSchema`, and journal `eventSchema` provide typed
-upcasters. New-schema writes still cannot be read by an older binary, so use a reader-first bridge
-release when rollback must remain possible.
+Yes, if both routing and durable data are compatible. Orleans can route mixed contract versions,
+but after an N-incompatible write, rolling back to original N is no longer safe. A compatible
+rollback binary is yours to build and verify. See [Rolling updates and rollback](/orleans-fsharp/rolling-updates/).
 
 ## What stream-provider surface is covered?
 

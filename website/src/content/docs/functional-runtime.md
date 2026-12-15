@@ -66,13 +66,22 @@ At the call site, `CounterApi.ref factory "orders"` returns the record itself. C
 | Handler semantics, observers, streams, and streaming replies | [Calls and Delivery](/orleans-fsharp/functional-grains/delivery-and-streaming/) |
 | Stateless workers, placement, migration, and transactions | [Placement and Transactions](/orleans-fsharp/functional-grains/placement-and-transactions/) |
 | Events as the durable source of truth | [Event Sourcing](/orleans-fsharp/event-sourcing/) |
+| Upgrade a live cluster and rehearse rollback | [Rolling Updates and Rollback](/orleans-fsharp/rolling-updates/) |
 | Every builder operation and edge case | [Complete Reference](/orleans-fsharp/functional-grains/) |
 
 ## Which example is canonical?
 
-[Getting Started](/orleans-fsharp/getting-started/) and [Testing](/orleans-fsharp/testing/) share the Counter above.
-[Chat Room](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/chat-room) is the
-canonical multi-feature application and includes a C# caller.
+- **Counter** teaches the four pieces. Follow [Getting Started](/orleans-fsharp/getting-started/) to run it
+  and [Testing](/orleans-fsharp/testing/) to exercise its handlers.
+- **Chat Room** introduces domain keys and richer messages. [Contracts and Keys](/orleans-fsharp/functional-grains/contracts/)
+  and the [reference](/orleans-fsharp/functional-grains/#overview) share a teaching contract (v1).
+  The [runnable application](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/chat-room)
+  has its own v2 contract and a C# caller. They are not interchangeable.
+- **Bank Account** introduces [event sourcing](/orleans-fsharp/event-sourcing/). The
+  [runnable project](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/bank-account)
+  extends the example with a replay check.
+
+See [Examples](/orleans-fsharp/examples/) for the launch commands.
 [Feature Tour](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/feature-tour)
 exercises the broader Orleans surface against a live silo.
 

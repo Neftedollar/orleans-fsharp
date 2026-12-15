@@ -7,6 +7,10 @@ description: "Zero to working grain in 15 minutes."
 
 **Zero to working grain in 15 minutes.**
 
+Choose one path: [A: Use the MyCounter template](#path-a-use-the-mycounter-template) for
+a ready-made solution, or [B: Build a Counter from scratch](#path-b-build-a-counter-from-scratch)
+to write a minimal single-file example. Neither path requires the other.
+
 > **Current API.** This guide uses `grainContract` / `grainFor`, typed API records, and
 > `FunctionalGrain.ref`. Earlier authoring models are isolated in the unsupported
 > [Legacy archive](/orleans-fsharp/legacy/).
@@ -25,34 +29,49 @@ description: "Zero to working grain in 15 minutes."
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) or later
 - A code editor (VS Code + [Ionide](https://ionide.io), Rider, or Visual Studio)
 
-## Step 1: Create the project
+## Path A: Use the MyCounter template
 
-Install the Orleans.FSharp 5.1.1 template, which uses the current functional API:
+From a parent directory that does not already contain `MyCounter`, install the 5.1.1 template,
+generate the solution, and run the silo from the generated project root:
 
 ```bash
 dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyCounter
 cd MyCounter
+dotnet run --project src/MyCounter.Silo
 ```
+
+Among the Orleans startup and shutdown logs, expect:
+
+```text
+--- Functional Counter Grain Demo ---
+After increment: 1
+After increment: 2
+Current value: 2
+After decrement: 1
+Sample complete. Shutting down...
+```
+
+The demo exits on its own. Run `dotnet test` from the same `MyCounter` directory; all 6 generated
+tests should pass.
 
 Already generated with 5.0.0? See the
 [one-line startup correction](/orleans-fsharp/release-status/#the-500-project-template-needs-a-one-line-contract-correction);
 updating the template package does not rewrite existing source.
 
-If you are contributing to Orleans.FSharp or validating changes from `main`, clone the repository
-and replace the package-install command above with the optional checkout install:
+## Path B: Build a Counter from scratch
+
+This standalone example implements the same Counter idea with just increment and read operations.
+It is not a reproduction of the generated solution, which includes more operations and a test project.
+
+### Step 1: Create the F# project
+
+Start from a parent directory outside the generated `MyCounter` solution, if you tried path A.
+Create a separate console project and add the packages:
 
 ```bash
-git clone https://github.com/Neftedollar/orleans-fsharp.git
-dotnet new install ./orleans-fsharp/templates
-```
-
-Or from scratch:
-
-```bash
-mkdir MyCounter && cd MyCounter
-dotnet new console -lang F# -n MyCounter.Silo
-cd MyCounter.Silo
+dotnet new console -lang F# -o CounterFromScratch
+cd CounterFromScratch
 dotnet add package Orleans.FSharp --version 5.1.1
 dotnet add package Orleans.FSharp.Runtime --version 5.1.1
 dotnet add package Microsoft.Orleans.Server --version 10.4.2
@@ -62,16 +81,52 @@ dotnet add package Microsoft.Orleans.Server --version 10.4.2
 in -- comes in transitively through `Orleans.FSharp`; you do not add it, or write a bridge project of
 your own, to call a functional grain.
 
-## Step 2: Define the contract and API record
+### Step 2: Define the contract and API record
 
 A **contract** gives your grain a stable wire identity (a `grainType` string and a key codec); the
-**API record** is a plain F# record of functions describing what you can call. No `[<GenerateSerializer>]`
-or `[<Id>]` attributes needed anywhere — the built-in `FSharpBinaryCodec` handles serialization
-automatically.
+**API record** is a plain F# record of functions describing what you can call. The built-in
+`FSharpBinaryCodec` handles the types used here, so the example needs no `[<GenerateSerializer>]`
+or `[<Id>]` attributes.
+
+`CounterActor` is a phantom brand type: it is never constructed and ties the contract, API record,
+and reference together at compile time. Each field of `CounterApi` is a callable operation, with a
+wire ID that defaults to the field name. `stringKey` specifies how the string key is encoded.
+
+### Step 3: Define the grain
+
+`grainFor` attaches state and handlers to the contract. The `increment` handler returns
+`(newState, reply)`, while the `value` query returns only a reply.
+
+This example uses activation-local state: with no `stateFrom`, the count resets when the grain is
+reactivated. To use a storage provider, register it on the silo and attach a descriptor with
+`stateFrom` using the same provider name. `addMemoryStorage` is useful for local testing, but stores
+data in silo memory and loses it on restart. Use a durable provider backed by an external store
+if the count must survive silo restarts.
+
+Even with a provider configured, returning a new state from a handler only updates the activation.
+To save it, get the holder with `context.persistentState descriptor`, set its `State`, and await
+`WriteStateAsync()` in the handler. See the [persistence model](/orleans-fsharp/functional-grains/#persistence-model).
+
+### Step 4: Configure the silo
+
+`useLocalhostClustering` creates a single-silo development cluster. This example listens on local
+silo port `21111` and disables the external client gateway (`gatewayPort 0`). If `21111` is already
+in use, choose a free port in `siloPort`.
+
+### Step 5: Register the grain and start the host
+
+Replace the entire contents of `CounterFromScratch/Program.fs` with the following code. It registers
+the Counter definition, starts the silo, binds a typed `CounterApi` through `FunctionalGrain.ref`,
+and calls it through the grain factory in the same process. No separate client is needed.
 
 ```fsharp
+module Program
+
 open System.Threading.Tasks
+open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Hosting
 open Orleans.FSharp
+open Orleans.FSharp.Runtime
 
 type CounterActor = private CounterActor of unit
 
@@ -91,18 +146,7 @@ module CounterApi =
         }
 
     let ref = FunctionalGrain.ref contract
-```
 
-`CounterActor` is a phantom brand type -- it never gets constructed, it only ties the contract, the
-API record, and every `FunctionalGrain.ref` call site to the same grain identity at compile time.
-Every field of `CounterApi` is one callable **operation**; its wire ID defaults to the field name.
-
-## Step 3: Define the grain
-
-`grainFor { }` attaches state and handlers to the contract. Each handler receives the invocation
-context, the current state, and the exact argument, and returns `(newState, reply)`:
-
-```fsharp
 module Definition =
     let counterDefinition =
         grainFor CounterApi.contract {
@@ -118,69 +162,57 @@ module Definition =
 
             handleQuery (_.value) (fun _context state () -> task { return state })
         }
-```
 
-This counter's state is ephemeral (no `stateFrom`) -- it lives only as long as the activation does.
-For durable state, attach `addMemoryStorage "provider-name"` on the silo plus `stateFrom` on the
-definition; see the persistence model in [functional-grains.md](/orleans-fsharp/functional-grains/).
+let config =
+    siloConfig {
+        useLocalhostClustering
+        siloPort 21111
+        gatewayPort 0
+    }
 
-## Step 4: Configure the silo
+let run () =
+    task {
+        let builder = Host.CreateApplicationBuilder()
+        SiloConfig.applyToHost config builder
 
-```fsharp
-open Orleans.FSharp.Runtime
+        builder.UseOrleans(fun siloBuilder ->
+            siloBuilder.AddFunctionalGrain(Definition.counterDefinition) |> ignore)
+        |> ignore
 
-let config = siloConfig {
-    useLocalhostClustering
-}
-```
+        use host = builder.Build()
+        do! host.StartAsync()
 
-`useLocalhostClustering` runs a single-silo cluster — perfect for local development. `siloConfig { }`
-configures hosting independently from the functional grain definitions.
+        let factory = host.Services.GetRequiredService<Orleans.IGrainFactory>()
+        let api = CounterApi.ref factory "my-counter"
 
-## Step 5: Register the grain and start the host
+        let! incremented = api.increment ()
+        printfn $"Count after increment = {incremented}"
 
-```fsharp
-open Microsoft.Extensions.Hosting
-open Microsoft.Extensions.DependencyInjection
-open Orleans.FSharp
-open Orleans.FSharp.Runtime
+        let! current = api.value ()
+        printfn $"Current count = {current}"
+
+        do! host.StopAsync()
+    }
 
 [<EntryPoint>]
 let main _ =
-    let builder = HostApplicationBuilder()
-    SiloConfig.applyToHost config builder
-
-    // AddFunctionalGrain is enough for a colocated process: the same IGrainFactory that hosts
-    // the definition also binds its own functional references. A genuinely separate
-    // client-only process would call `clientBuilder.AddFunctionalGrainClient()` instead.
-    builder.UseOrleans(fun siloBuilder ->
-        siloBuilder.AddFunctionalGrain(Definition.counterDefinition) |> ignore)
-    |> ignore
-
-    let host = builder.Build()
-    host.Start()
-
-    let factory = host.Services.GetRequiredService<Orleans.IGrainFactory>()
-
-    // Bind a typed API record — no generated interface required.
-    let api = CounterApi.ref factory "my-counter"
-
-    let count1 = (api.increment ()).GetAwaiter().GetResult()
-    printfn "Count after increment = %d" count1
-
-    let count2 = (api.value ()).GetAwaiter().GetResult()
-    printfn "Current count = %d" count2
-
-    printfn "Silo running. Press Enter to stop."
-    System.Console.ReadLine() |> ignore
-    host.StopAsync().GetAwaiter().GetResult()
+    (run ()).GetAwaiter().GetResult()
     0
 ```
 
-`api` is a plain `CounterApi` value -- calling `api.increment ()` calls the operation directly, with
-no intermediate handle type and no boxed reply to unwrap.
+### Step 6: Run it
 
-## Step 6: Key types at a glance
+From `CounterFromScratch`, run `dotnet run`. Expect these lines among the host logs:
+
+```text
+Count after increment = 1
+Current count = 1
+```
+
+The host then stops and the process exits without input. This scratch project does not include
+the template's tests. See [Testing](/orleans-fsharp/testing/) for pure handler and TestingHost-based examples.
+
+## Key types at a glance
 
 | Name | Purpose |
 |---|---|
@@ -192,28 +224,13 @@ no intermediate handle type and no boxed reply to unwrap.
 | `AddFunctionalGrainClient` | Register the client-side transport on a client-only process |
 | `siloConfig { }` | Computation expression to configure the silo |
 
-## Step 7: Test it
-
-A functional definition keeps your handler as an ordinary function value. A handler that ignores
-`context` is therefore directly callable in a unit test. A handler that reads `context` (services,
-persistent state, grain factory) needs a real activation, since `FunctionalGrainContext`'s
-constructor is internal. See [Testing](/orleans-fsharp/testing/) for both patterns, including the full
-TestingHost-backed integration-test recipe.
-
-## Step 8: Run it
-
-```bash
-dotnet build
-dotnet run --project MyCounter.Silo
-dotnet test
-```
-
 ## What's next
 
 | Guide | Description |
 |---|---|
 | [Functional Grain Runtime](/orleans-fsharp/functional-runtime/) | The short path through the current authoring model |
 | [Release and Production Status](/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.1 release and production boundaries |
+| [Rolling Updates and Rollback](/orleans-fsharp/rolling-updates/) | Deploy contract and schema changes while old silos are still running |
 | [Functional Runtime Reference](/orleans-fsharp/functional-grains/) | Complete builder operations, invariants, and edge cases |
 | [Examples](/orleans-fsharp/examples/) | Runnable projects mapped to features and use cases |
 | [Silo Configuration](/orleans-fsharp/silo-configuration/) | Clustering, storage, streaming, security |

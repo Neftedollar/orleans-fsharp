@@ -61,13 +61,22 @@ At the call site, `CounterApi.ref factory "orders"` returns the record itself. C
 | Handler semantics, observers, streams, and streaming replies | [Calls and Delivery](functional-grains/delivery-and-streaming.md) |
 | Stateless workers, placement, migration, and transactions | [Placement and Transactions](functional-grains/placement-and-transactions.md) |
 | Events as the durable source of truth | [Event Sourcing](event-sourcing.md) |
+| Upgrade a live cluster and rehearse rollback | [Rolling Updates and Rollback](rolling-updates.md) |
 | Every builder operation and edge case | [Complete Reference](functional-grains.md) |
 
 ## Which example is canonical?
 
-[Getting Started](getting-started.md) and [Testing](testing.md) share the Counter above.
-[Chat Room](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/chat-room) is the
-canonical multi-feature application and includes a C# caller.
+- **Counter** teaches the four pieces. Follow [Getting Started](getting-started.md) to run it
+  and [Testing](testing.md) to exercise its handlers.
+- **Chat Room** introduces domain keys and richer messages. [Contracts and Keys](functional-grains/contracts.md)
+  and the [reference](functional-grains.md#overview) share a teaching contract (v1).
+  The [runnable application](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/chat-room)
+  has its own v2 contract and a C# caller. They are not interchangeable.
+- **Bank Account** introduces [event sourcing](event-sourcing.md). The
+  [runnable project](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/bank-account)
+  extends the example with a replay check.
+
+See [Examples](examples.md) for the launch commands.
 [Feature Tour](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/feature-tour)
 exercises the broader Orleans surface against a live silo.
 

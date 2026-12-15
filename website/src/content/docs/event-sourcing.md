@@ -97,7 +97,7 @@ let accountDefinition =
 
 For clarity, this first example assumes callers pass positive amounts. In a real money domain,
 validate the amount with a smart constructor (or return a typed `Result`) before raising an event;
-otherwise a negative deposit is indistinguishable from a withdrawal in the journal.
+otherwise a negative deposit reduces the balance and a negative withdrawal increases it.
 
 Calling it is exactly the same as calling any other functional grain — the definition kind is
 invisible to a caller:
@@ -240,11 +240,9 @@ explicitly. A stored future version or a missing step fails with a schema diagno
 are pure synchronous functions: keep old CLR types and the full chain deployed for as long as an
 old event or snapshot can remain in storage.
 
-This gives N+1 code forward-read compatibility; it cannot make an older N binary understand data
-already written in the N+1 schema. For a rollback-safe rollout, deploy reader support before
-raising the write version, drain old binaries, then enable the new writer. Once new-schema records
-exist, rollback only to a bridge binary which also understands that schema. Transport compatibility
-and durable schema compatibility are separate gates.
+This lets N+1 read older records; it does not let N read a newer schema. See
+[Rolling updates and rollback](/orleans-fsharp/rolling-updates/#deploy-and-decide-whether-to-roll-back) for the
+reader-first rollout and the boundary for returning to N.
 
 The pipelines govern the runtime-owned adaptor envelopes. A custom
 `IFunctionalJournalStorage<'Key,'State,'Event>` receives current typed values and still owns its
@@ -287,13 +285,17 @@ that implementation owns its database schema and may use JSON, binary columns, a
 or no serializer at all. Provider-wide `FSharpJsonGrainStorageSerializer` likewise does not control
 a custom `IFunctionalJournalStorage`, because that path does not write through `IGrainStorage`.
 
-`Read` returns `FunctionalJournalRead<'State,'Event>`: `Snapshot = None` starts at
-`initialEventState`, and `Events` is the ordered tail the runtime folds with the definition's one
-authoritative `apply`. `Append` receives `FunctionalJournalWrite<'State,'Event>` and must obey the
-same contract as Orleans' custom interface: compare-and-swap on `ExpectedVersion`, append the
-batch atomically, and advance the durable version by `Events.Count`. A supplied snapshot has the
-resulting version and state; the store may discard every event represented by it in that same
-write. `FunctionalJournalStorageIdentity<'Key>` contains the grain type, complete `GrainId`, and
+`Read` returns `FunctionalJournalRead<'State,'Event>`. With a snapshot at version `s`, the
+runtime starts from its state and folds only the ordered `Events` after `s`. With `Snapshot = None`,
+it starts at `initialEventState` and version `0`, so `Events` must contain the full history.
+The resulting journal version is the starting version plus the tail length; do not return events
+already represented by the snapshot.
+
+`Append` receives `FunctionalJournalWrite<'State,'Event>`: compare-and-swap on `ExpectedVersion`,
+append the batch atomically, and advance the durable version by `Events.Count`. A supplied
+snapshot contains the state at that resulting version. Your store may discard events covered by
+the snapshot in the same atomic write; taking a snapshot does not itself advance the version.
+`FunctionalJournalStorageIdentity<'Key>` contains the grain type, complete `GrainId`, and
 decoded key, so one singleton store can safely serve several grain types.
 
 When Orleans' CustomStorage adaptor calls `Read` or appends events, it treats an ordinary exception
@@ -435,14 +437,24 @@ this library's:
 
 ### `apply` failures
 
-A fold that throws is caught by Orleans' adaptors, logged, and skipped — the view simply does
-not advance, and the *event stays in the journal*, so every later activation replays it and
-skips it again. Before submitting a batch, the runtime decodes the encoded events and folds
-them over the tentative state, which includes earlier explicit submissions. It also encodes and
-reads each intermediate view. If a step fails, the batch is not submitted. When a competing
-write changes the journal position, the runtime repeats these checks against the new prefix
-before retrying the events; it does not rerun the handler. A failure while replaying an
-existing journal prevents the activation from serving an incomplete view.
+The native [Orleans LogStorage adaptor](https://github.com/dotnet/orleans/blob/v10.1.0/src/Orleans.EventSourcing/LogStorage/LogViewAdaptor.cs)
+can catch and log a failed view update, skip that fold, and advance the log position anyway.
+It does not remove the durable entry. This is adaptor behavior, not the result a functional
+caller should expect from Orleans.FSharp 5.1.1:
+
+- **Before append:** the runtime decodes the encoded events, folds them over tentative state
+  (including earlier explicit submissions), and encodes and reads each intermediate view. If
+  validation fails, that batch is not appended; earlier submissions are not undone. After a
+  competing write, an unconditional retry revalidates the same event bytes against the new
+  prefix without rerunning the handler. A conflicting conditional append returns `false`.
+- **During replay:** if an existing entry cannot be folded, activation fails rather than
+  serving a partial view. This also applies to a failing tail fold after a custom snapshot.
+  If a confirmed view update fails on a running activation, the runtime surfaces the failure
+  and requests deactivation. None of these paths repairs or removes the offending durable data.
+
+The [failing-fold integration test](https://github.com/Neftedollar/orleans-fsharp/blob/main/tests/Orleans.FSharp.Integration/FunctionalPhaseEIntegrationTests.fs)
+checks the pre-append case: the call fails, the journal version stays at `1`, and the balance
+remains `5` after recycling the activation.
 
 ---
 
@@ -674,7 +686,7 @@ See [calling-from-csharp.md](/orleans-fsharp/calling-from-csharp/).
   single-cluster.
 - **No downcasting or automatic rollback of newly written schemas.** `eventSchema` and
   `stateSchema` upcast older envelopes into the current types. They do not make a previous binary
-  understand a newer schema; use a reader-first bridge rollout as described above.
+  understand a newer schema.
 - **No transactions.** See the table above.
 - **Event-history reads are provider-dependent.** `retrieveConfirmedEvents` works with
   `LogStorage`; `StateStorage` has discarded the entries, and Orleans' CustomStorage adaptor does
@@ -708,6 +720,8 @@ Orleans**. A provider registered entirely by hand therefore has to ride along wi
 
 ## Next steps
 
+- [Bank Account](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/bank-account) — run a richer account and verify replay after deactivation
+- [Rolling Updates and Rollback](/orleans-fsharp/rolling-updates/) — rehearse a schema change on existing accounts
 - [Functional Grains](/orleans-fsharp/functional-grains/) -- the `grainContract` / `grainFor` model this builds on
 - [Calling from C#](/orleans-fsharp/calling-from-csharp/) -- the facade over a journaled contract
 - [Testing](/orleans-fsharp/testing/) -- property testing of folds and handlers

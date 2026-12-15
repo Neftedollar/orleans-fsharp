@@ -33,6 +33,7 @@ export default defineConfig({
 				sidebar: [
 				{ label: 'Getting Started', link: '/getting-started' },
 				{ label: 'Release & Production Status', link: '/release-status' },
+				{ label: 'Rolling Updates and Rollback', link: '/rolling-updates' },
 				{ label: 'Recipes', link: '/how-to' },
 				{ label: 'Examples', link: '/examples' },
 				{

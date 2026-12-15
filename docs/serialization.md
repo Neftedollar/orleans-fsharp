@@ -459,5 +459,6 @@ Generalized deserialization resolves declared CLR types. Accept payloads only fr
 
 - [Functional Grain Runtime](functional-grains.md)
 - [Event Sourcing](event-sourcing.md)
+- [Rolling Updates and Rollback](rolling-updates.md)
 - [Silo Configuration](silo-configuration.md)
 - [Release and Production Status](release-status.md)

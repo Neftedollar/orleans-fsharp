@@ -18,12 +18,17 @@ incompatible with durable state and reminders. Its one-argument form proactively
 workers; use `statelessWorker maxLocalWorkers false` when `collectionAge` should govern idle
 deactivation instead.
 
+To place the [Counter](../functional-runtime.md#the-four-pieces) based on resource usage,
+replace its definition with this one. It is an ordinary grain, not a stateless worker:
+
 ```fsharp
-grainFor RouterApi.contract {
-    defaultState (fun () -> ())
-    placement ResourceOptimized
-    handleQuery (_.route) route
-}
+let placedCounter =
+    grainFor CounterApi.contract {
+        defaultState (fun () -> 0)
+        placement ResourceOptimized
+        handle (_.increment) (fun _ n () -> task { return n + 1, n + 1 })
+        handleQuery (_.value) (fun _ n () -> task { return n })
+    }
 ```
 
 Placement is advisory over the currently compatible silos. Test the topology you deploy; a

@@ -464,5 +464,6 @@ Generalized deserialization resolves declared CLR types. Accept payloads only fr
 
 - [Functional Grain Runtime](/orleans-fsharp/functional-grains/)
 - [Event Sourcing](/orleans-fsharp/event-sourcing/)
+- [Rolling Updates and Rollback](/orleans-fsharp/rolling-updates/)
 - [Silo Configuration](/orleans-fsharp/silo-configuration/)
 - [Release and Production Status](/orleans-fsharp/release-status/)

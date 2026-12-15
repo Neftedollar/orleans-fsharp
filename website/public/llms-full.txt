@@ -36,13 +36,14 @@ Orleans.FSharp keeps Orleans underneath while giving you a functional-first auth
 ### C# Orleans from F#
 
 ```fsharp
+open System.Threading.Tasks
+open Orleans
+
 type ICounterGrain =
     inherit IGrainWithStringKey
     abstract Increment: unit -> Task<int>
     abstract Value: unit -> Task<int>
 
-// ...plus a C# shim project in the solution, because Orleans'
-// proxy source generator does not run on F# projects.
 type CounterGrain() =
     inherit Grain()
     let mutable count = 0
@@ -52,12 +53,20 @@ type CounterGrain() =
             count <- count + 1
             Task.FromResult count
 
-        member _.Value() = Task.FromResult count
+        member _.Value() =
+            Task.FromResult count
 ```
+
+This version also needs a C# project for proxy generation: the Orleans source generator
+does not run in F# projects.
 
 ### Orleans.FSharp — the functional grain runtime
 
 ```fsharp
+open System.Threading.Tasks
+open Orleans.FSharp
+
+[<NoEquality; NoComparison>]
 type CounterApi =
     { increment: unit -> Task<int>
       value: unit -> Task<int> }
@@ -73,19 +82,37 @@ let counterContract =
 let counter =
     grainFor counterContract {
         defaultState (fun () -> 0)
-        handle      (_.increment) (fun _ctx n () -> task { return n + 1, n + 1 })
-        handleQuery (_.value)     (fun _ctx n () -> task { return n })
+
+        handle
+            (_.increment)
+            (fun _ n () ->
+                task {
+                    let next = n + 1
+                    return next, next
+                })
+
+        handleQuery
+            (_.value)
+            (fun _ n () ->
+                task { return n })
     }
 ```
 
 And the call site is the record itself — no proxy interface, no cast:
 
 ```fsharp
-let api = FunctionalGrain.ref counterContract factory "my-counter"
-let! n = api.increment ()
+let increment factory =
+    let bind =
+        FunctionalGrain.ref
+            counterContract
+
+    let api = bind factory "my-counter"
+    api.increment ()
 ```
 
-Same two operations, same reply types — but state transitions are explicit values, the compiler checks every handler against the record's field types, and sealing the definition verifies that each operation has exactly one handler. No interface, no shim project, no proxy generation.
+The same two operations return the same replies. Here `contract` uses the record as its own
+actor brand. [Getting Started](https://neftedollar.com/orleans-fsharp/getting-started/) uses a separate `CounterActor`
+brand with `grainContract` so you can evolve the API record independently.
 
 :::note[Legacy archive]
 Earlier authoring models are preserved only as an unsupported migration archive. There is no new
@@ -136,7 +163,8 @@ only the functional runtime.
 dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyApp
 cd MyApp
-dotnet build && dotnet test
+dotnet test
+dotnet run --project src/MyApp.Silo
 ```
 
 A working Orleans.FSharp 5.1.1 solution with a counter grain, FsCheck property tests, and
@@ -207,6 +235,10 @@ The current wrapped and composed surface includes:
 
 **Zero to working grain in 15 minutes.**
 
+Choose one path: [A: Use the MyCounter template](https://neftedollar.com/orleans-fsharp/getting-started/#path-a-use-the-mycounter-template) for
+a ready-made solution, or [B: Build a Counter from scratch](https://neftedollar.com/orleans-fsharp/getting-started/#path-b-build-a-counter-from-scratch)
+to write a minimal single-file example. Neither path requires the other.
+
 > **Current API.** This guide uses `grainContract` / `grainFor`, typed API records, and
 > `FunctionalGrain.ref`. Earlier authoring models are isolated in the unsupported
 > [Legacy archive](https://neftedollar.com/orleans-fsharp/legacy/).
@@ -225,34 +257,49 @@ The current wrapped and composed surface includes:
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) or later
 - A code editor (VS Code + [Ionide](https://ionide.io), Rider, or Visual Studio)
 
-## Step 1: Create the project
+## Path A: Use the MyCounter template
 
-Install the Orleans.FSharp 5.1.1 template, which uses the current functional API:
+From a parent directory that does not already contain `MyCounter`, install the 5.1.1 template,
+generate the solution, and run the silo from the generated project root:
 
 ```bash
 dotnet new install Orleans.FSharp.Templates@5.1.1
 dotnet new orleans-fsharp -n MyCounter
 cd MyCounter
+dotnet run --project src/MyCounter.Silo
 ```
+
+Among the Orleans startup and shutdown logs, expect:
+
+```text
+--- Functional Counter Grain Demo ---
+After increment: 1
+After increment: 2
+Current value: 2
+After decrement: 1
+Sample complete. Shutting down...
+```
+
+The demo exits on its own. Run `dotnet test` from the same `MyCounter` directory; all 6 generated
+tests should pass.
 
 Already generated with 5.0.0? See the
 [one-line startup correction](https://neftedollar.com/orleans-fsharp/release-status/#the-500-project-template-needs-a-one-line-contract-correction);
 updating the template package does not rewrite existing source.
 
-If you are contributing to Orleans.FSharp or validating changes from `main`, clone the repository
-and replace the package-install command above with the optional checkout install:
+## Path B: Build a Counter from scratch
+
+This standalone example implements the same Counter idea with just increment and read operations.
+It is not a reproduction of the generated solution, which includes more operations and a test project.
+
+### Step 1: Create the F# project
+
+Start from a parent directory outside the generated `MyCounter` solution, if you tried path A.
+Create a separate console project and add the packages:
 
 ```bash
-git clone https://github.com/Neftedollar/orleans-fsharp.git
-dotnet new install ./orleans-fsharp/templates
-```
-
-Or from scratch:
-
-```bash
-mkdir MyCounter && cd MyCounter
-dotnet new console -lang F# -n MyCounter.Silo
-cd MyCounter.Silo
+dotnet new console -lang F# -o CounterFromScratch
+cd CounterFromScratch
 dotnet add package Orleans.FSharp --version 5.1.1
 dotnet add package Orleans.FSharp.Runtime --version 5.1.1
 dotnet add package Microsoft.Orleans.Server --version 10.4.2
@@ -262,16 +309,52 @@ dotnet add package Microsoft.Orleans.Server --version 10.4.2
 in -- comes in transitively through `Orleans.FSharp`; you do not add it, or write a bridge project of
 your own, to call a functional grain.
 
-## Step 2: Define the contract and API record
+### Step 2: Define the contract and API record
 
 A **contract** gives your grain a stable wire identity (a `grainType` string and a key codec); the
-**API record** is a plain F# record of functions describing what you can call. No `[<GenerateSerializer>]`
-or `[<Id>]` attributes needed anywhere — the built-in `FSharpBinaryCodec` handles serialization
-automatically.
+**API record** is a plain F# record of functions describing what you can call. The built-in
+`FSharpBinaryCodec` handles the types used here, so the example needs no `[<GenerateSerializer>]`
+or `[<Id>]` attributes.
+
+`CounterActor` is a phantom brand type: it is never constructed and ties the contract, API record,
+and reference together at compile time. Each field of `CounterApi` is a callable operation, with a
+wire ID that defaults to the field name. `stringKey` specifies how the string key is encoded.
+
+### Step 3: Define the grain
+
+`grainFor` attaches state and handlers to the contract. The `increment` handler returns
+`(newState, reply)`, while the `value` query returns only a reply.
+
+This example uses activation-local state: with no `stateFrom`, the count resets when the grain is
+reactivated. To use a storage provider, register it on the silo and attach a descriptor with
+`stateFrom` using the same provider name. `addMemoryStorage` is useful for local testing, but stores
+data in silo memory and loses it on restart. Use a durable provider backed by an external store
+if the count must survive silo restarts.
+
+Even with a provider configured, returning a new state from a handler only updates the activation.
+To save it, get the holder with `context.persistentState descriptor`, set its `State`, and await
+`WriteStateAsync()` in the handler. See the [persistence model](https://neftedollar.com/orleans-fsharp/functional-grains/#persistence-model).
+
+### Step 4: Configure the silo
+
+`useLocalhostClustering` creates a single-silo development cluster. This example listens on local
+silo port `21111` and disables the external client gateway (`gatewayPort 0`). If `21111` is already
+in use, choose a free port in `siloPort`.
+
+### Step 5: Register the grain and start the host
+
+Replace the entire contents of `CounterFromScratch/Program.fs` with the following code. It registers
+the Counter definition, starts the silo, binds a typed `CounterApi` through `FunctionalGrain.ref`,
+and calls it through the grain factory in the same process. No separate client is needed.
 
 ```fsharp
+module Program
+
 open System.Threading.Tasks
+open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Hosting
 open Orleans.FSharp
+open Orleans.FSharp.Runtime
 
 type CounterActor = private CounterActor of unit
 
@@ -291,18 +374,7 @@ module CounterApi =
         }
 
     let ref = FunctionalGrain.ref contract
-```
 
-`CounterActor` is a phantom brand type -- it never gets constructed, it only ties the contract, the
-API record, and every `FunctionalGrain.ref` call site to the same grain identity at compile time.
-Every field of `CounterApi` is one callable **operation**; its wire ID defaults to the field name.
-
-## Step 3: Define the grain
-
-`grainFor { }` attaches state and handlers to the contract. Each handler receives the invocation
-context, the current state, and the exact argument, and returns `(newState, reply)`:
-
-```fsharp
 module Definition =
     let counterDefinition =
         grainFor CounterApi.contract {
@@ -318,69 +390,57 @@ module Definition =
 
             handleQuery (_.value) (fun _context state () -> task { return state })
         }
-```
 
-This counter's state is ephemeral (no `stateFrom`) -- it lives only as long as the activation does.
-For durable state, attach `addMemoryStorage "provider-name"` on the silo plus `stateFrom` on the
-definition; see the persistence model in [functional-grains.md](https://neftedollar.com/orleans-fsharp/functional-grains/).
+let config =
+    siloConfig {
+        useLocalhostClustering
+        siloPort 21111
+        gatewayPort 0
+    }
 
-## Step 4: Configure the silo
+let run () =
+    task {
+        let builder = Host.CreateApplicationBuilder()
+        SiloConfig.applyToHost config builder
 
-```fsharp
-open Orleans.FSharp.Runtime
+        builder.UseOrleans(fun siloBuilder ->
+            siloBuilder.AddFunctionalGrain(Definition.counterDefinition) |> ignore)
+        |> ignore
 
-let config = siloConfig {
-    useLocalhostClustering
-}
-```
+        use host = builder.Build()
+        do! host.StartAsync()
 
-`useLocalhostClustering` runs a single-silo cluster — perfect for local development. `siloConfig { }`
-configures hosting independently from the functional grain definitions.
+        let factory = host.Services.GetRequiredService<Orleans.IGrainFactory>()
+        let api = CounterApi.ref factory "my-counter"
 
-## Step 5: Register the grain and start the host
+        let! incremented = api.increment ()
+        printfn $"Count after increment = {incremented}"
 
-```fsharp
-open Microsoft.Extensions.Hosting
-open Microsoft.Extensions.DependencyInjection
-open Orleans.FSharp
-open Orleans.FSharp.Runtime
+        let! current = api.value ()
+        printfn $"Current count = {current}"
+
+        do! host.StopAsync()
+    }
 
 [<EntryPoint>]
 let main _ =
-    let builder = HostApplicationBuilder()
-    SiloConfig.applyToHost config builder
-
-    // AddFunctionalGrain is enough for a colocated process: the same IGrainFactory that hosts
-    // the definition also binds its own functional references. A genuinely separate
-    // client-only process would call `clientBuilder.AddFunctionalGrainClient()` instead.
-    builder.UseOrleans(fun siloBuilder ->
-        siloBuilder.AddFunctionalGrain(Definition.counterDefinition) |> ignore)
-    |> ignore
-
-    let host = builder.Build()
-    host.Start()
-
-    let factory = host.Services.GetRequiredService<Orleans.IGrainFactory>()
-
-    // Bind a typed API record — no generated interface required.
-    let api = CounterApi.ref factory "my-counter"
-
-    let count1 = (api.increment ()).GetAwaiter().GetResult()
-    printfn "Count after increment = %d" count1
-
-    let count2 = (api.value ()).GetAwaiter().GetResult()
-    printfn "Current count = %d" count2
-
-    printfn "Silo running. Press Enter to stop."
-    System.Console.ReadLine() |> ignore
-    host.StopAsync().GetAwaiter().GetResult()
+    (run ()).GetAwaiter().GetResult()
     0
 ```
 
-`api` is a plain `CounterApi` value -- calling `api.increment ()` calls the operation directly, with
-no intermediate handle type and no boxed reply to unwrap.
+### Step 6: Run it
 
-## Step 6: Key types at a glance
+From `CounterFromScratch`, run `dotnet run`. Expect these lines among the host logs:
+
+```text
+Count after increment = 1
+Current count = 1
+```
+
+The host then stops and the process exits without input. This scratch project does not include
+the template's tests. See [Testing](https://neftedollar.com/orleans-fsharp/testing/) for pure handler and TestingHost-based examples.
+
+## Key types at a glance
 
 | Name | Purpose |
 |---|---|
@@ -392,28 +452,13 @@ no intermediate handle type and no boxed reply to unwrap.
 | `AddFunctionalGrainClient` | Register the client-side transport on a client-only process |
 | `siloConfig { }` | Computation expression to configure the silo |
 
-## Step 7: Test it
-
-A functional definition keeps your handler as an ordinary function value. A handler that ignores
-`context` is therefore directly callable in a unit test. A handler that reads `context` (services,
-persistent state, grain factory) needs a real activation, since `FunctionalGrainContext`'s
-constructor is internal. See [Testing](https://neftedollar.com/orleans-fsharp/testing/) for both patterns, including the full
-TestingHost-backed integration-test recipe.
-
-## Step 8: Run it
-
-```bash
-dotnet build
-dotnet run --project MyCounter.Silo
-dotnet test
-```
-
 ## What's next
 
 | Guide | Description |
 |---|---|
 | [Functional Grain Runtime](https://neftedollar.com/orleans-fsharp/functional-runtime/) | The short path through the current authoring model |
 | [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.1 release and production boundaries |
+| [Rolling Updates and Rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/) | Deploy contract and schema changes while old silos are still running |
 | [Functional Runtime Reference](https://neftedollar.com/orleans-fsharp/functional-grains/) | Complete builder operations, invariants, and edge cases |
 | [Examples](https://neftedollar.com/orleans-fsharp/examples/) | Runnable projects mapped to features and use cases |
 | [Silo Configuration](https://neftedollar.com/orleans-fsharp/silo-configuration/) | Clustering, storage, streaming, security |
@@ -601,6 +646,116 @@ production, test the selected providers, payload distribution, failure recovery,
 and N/N+1 rollback path with representative data.
 
 
+--- Source: https://neftedollar.com/orleans-fsharp/rolling-updates/ ---
+
+# Rolling updates and rollback
+
+**Can you roll back?** Only if the old binary can still read the stored data and preserve its
+meaning on the next write. The first incompatible write matters more than the first new silo.
+
+Here **N** and **N+1** are application binaries, not Orleans package versions. During a rolling
+update, the same grain identity can move between silos and reopen the same stored data. Verify two
+things independently: can the call reach and run on the intended binary, and can that binary
+read and safely write the data it finds?
+
+## Orleans routing and functional admission
+
+- **Orleans routes by interface version.** With `BackwardCompatible` and `AllCompatibleVersions`,
+  an N request can use an N or N+1 host, while an N+1 request needs an N+1 host. A newer
+  request can replace an incompatible activation; the selector is not a write fence or a way to
+  pin a grain to a canary. See [Orleans grain versioning](https://learn.microsoft.com/dotnet/orleans/grains/grain-versioning/grain-versioning).
+- **The functional host then checks the envelope.** Admission is exact by default. On N+1,
+  `acceptsVersions (BackwardCompatible n)` admits the older version `n`; keep existing operation
+  IDs, argument/reply wire shapes, and admission flags unchanged. Add a distinct operation and
+  mark it with `sinceVersion` if its shape is new. Neither setting translates payloads. See
+  [version tolerance and silo configuration](https://neftedollar.com/orleans-fsharp/functional-grains/#version-tolerance-acceptsversions-and-sinceversion).
+
+**ChatRoom:** the [functional example](https://github.com/Neftedollar/orleans-fsharp/blob/main/examples/chat-room/src/Grains/ChatGrainFunctional.fs)
+keeps the persisted `RoomState` message tuples while its v2 API maps them to named records.
+That preserves the stored shape, not the v1 wire contract: the example uses exact admission.
+To roll out a new history reply while old clients are live, keep `history` and its `readOnly`
+flag, add a separately versioned operation, and gate calls to it until N+1 silos are ready.
+Keep the grain type, key encoding and storage identity stable when you intend to reuse the same
+room. If you cannot preserve the old wire contract, use a side-by-side contract and migrate
+traffic and data explicitly.
+
+## What the next activation reads
+
+| Persistence path | What must survive the move |
+|---|---|
+| Ordinary `grainFor` state | Every persisted holder the activation reads, not just its live state. Keep old readers/codecs or map older envelopes with `PersistentState.withSchema`. |
+| Journal `StateStorage` | The latest folded view and journal position. Use `stateSchema` for the view; there are no retained events to replay or use to rebuild it. |
+| Journal `LogStorage` | Every retained event, in order, folded from `initialEventState`. Use `eventSchema` to read old entries and keep their meaning in the new fold. |
+| Journal `CustomStorage` | The stored snapshot, if any, and the ordered tail after it. Your store must decode both, including mixed-version tails, and honor its atomic append/compaction contract. Runtime envelope upcasters do not migrate the store's database format. |
+
+See [versioned state and codecs](https://neftedollar.com/orleans-fsharp/serialization/#versioned-state-and-upcasters) and
+[journal schemas and snapshots](https://neftedollar.com/orleans-fsharp/event-sourcing/#versioned-events-and-snapshots).
+
+**BankAccount:** the [functional example](https://github.com/Neftedollar/orleans-fsharp/blob/main/examples/bank-account/README.md) uses `LogStorage`.
+After `recycle`, Alice's next read must recover balance `1200` at journal version `3` without a
+write. If you add a bonus-credit event, rehearse on a copy of an existing account: open it on
+N+1, verify the original balance and position, append the new event, then cold-open it again and
+assert the new balance and position. With custom snapshots, repeat with an old snapshot and a
+mixed tail, then after compaction to a new snapshot. The demo recycles an activation in one
+process; the durable rolling test below is the separate-binary proof.
+
+## Deploy and decide whether to roll back
+
+1. **Prepare readers first.** Rehearse with real N bytes and fresh activations, using the same
+   provider and storage layout as production. Verify old-client calls against N+1, N+1-only
+   operations against N+1, and cold reads of each affected state/view/event/snapshot format.
+   If you need a rollback target that presents the old API, build and test that binary now:
+   it must read both formats and preserve the new data when it writes. This is an
+   application-owned bridge, not a runtime feature or an automatic downcast.
+2. **Roll silos with compatible writes, or fence writes.** Leave the on-disk format and meaning
+   readable by N during overlap. If the new binary cannot still write the old format, keep
+   the affected data read-only during the transition. A schema pipeline writes its current
+   version: hiding the new API alone does not stop old operations on N+1 from writing new data.
+   Include activation hooks, background jobs, timers, and manual or automatic snapshots in the
+   write gate. Check silo membership, actual routing, replay errors and durable versions before
+   widening traffic.
+3. **Drain incompatible N readers and writers before enabling new writes.** Account for in-flight
+   work and clients publishing N+1 calls. Record the cutover and verify the first new-format
+   write by reading it back from a fresh activation. A timed-out write may have committed;
+   establish the boundary from durable data, not the last successful reply.
+
+**Before the first N-incompatible durable change:** stop or revert N+1 callers, drain N+1 work
+and silos, and cold-open the affected identities on N. You can retain writes made by N+1 only
+if N can still read them and preserve their meaning on the next write.
+
+**After the first N-incompatible durable change:** do not put unmodified N back on that data.
+An ordinary state or view rewrite, a new event/codec, or a snapshot rewrite or compaction can
+cross this boundary; a zero-event snapshot can do it without advancing the journal version.
+Fence affected writers, then roll back behavior with the tested reader-compatible binary or fix
+forward. Without such a binary, restoring a pre-cutover backup is data recovery, not a binary
+rollback: it needs a separate plan for post-backup writes. Do not use `clearJournal` to roll back.
+
+## Verify against the repository
+
+From the repository root with the SDK in [`global.json`](https://github.com/Neftedollar/orleans-fsharp/blob/main/global.json),
+build the solution first so the generated code and child-process fixtures are ready, then run
+the focused tests:
+
+```bash
+dotnet build Orleans.FSharp.slnx --configuration Release
+dotnet test tests/Orleans.FSharp.Integration --no-build --no-restore --configuration Release \
+  --filter 'FullyQualifiedName~RollingUpdate|FullyQualifiedName~RollingDurable|FullyQualifiedName~ChatRoomSample|FullyQualifiedName~FunctionalPhaseEIntegrationTests'
+```
+
+The default Orleans version is `10.1.0`. To repeat with `10.4.2`, pass
+`-p:OrleansVersion=10.4.2` to **both** commands so the test host and child binaries use the same
+versioned output directory.
+
+| Evidence | What to look for |
+|---|---|
+| [RollingUpdateIntegrationTests](https://github.com/Neftedollar/orleans-fsharp/blob/main/tests/Orleans.FSharp.Integration/RollingUpdateIntegrationTests.fs) | With both executables alive, N calls can land on either host; eight fresh N+1 identities must land on N+1. After stopping N+1, N still works and N+1 gets a native no-compatible-silo error, not a functional admission failure. |
+| [RollingDurableIntegrationTests](https://github.com/Neftedollar/orleans-fsharp/blob/main/tests/Orleans.FSharp.Integration/RollingDurableIntegrationTests.fs) | All four persistence paths start at `11\|0\|2` (balance, bonus, count), reach `17\|6\|3` in the mixed cluster and survive restart. The bridge exposes the old API with new readers **and** writers, reaches `19\|6\|4`, and compacts the custom store from a mixed-schema tail to a schema-2 snapshot at version 4. Original N must report the expected schema refusal on every path and leave the data-file hashes unchanged; N+1 then still reads `19\|6\|4`. |
+| [ChatRoomSampleIntegrationTests](https://github.com/Neftedollar/orleans-fsharp/blob/main/tests/Orleans.FSharp.Integration/ChatRoomSampleIntegrationTests.fs) and [FunctionalPhaseEIntegrationTests](https://github.com/Neftedollar/orleans-fsharp/blob/main/tests/Orleans.FSharp.Integration/FunctionalPhaseEIntegrationTests.fs) | The ChatRoom test runs the [standalone sample's grain](https://github.com/Neftedollar/orleans-fsharp/blob/main/src/Orleans.FSharp.Sample/ChatRoomFunctional.fs) and checks accepted message order and non-member refusal. The journal tests distinguish full-log replay from a stored view and check that a rejected fold does not advance the journal. Neither is a mixed-binary test. |
+
+These checks use one Orleans version per run and local test providers. They do not certify a
+mixed Orleans-runtime cluster, a production provider, or the safety of your migration or backup.
+
+
 --- Source: https://neftedollar.com/orleans-fsharp/how-to/ ---
 
 # Recipes
@@ -624,8 +779,8 @@ Already generated with 5.0.0? Apply the
 [one-line startup correction](https://neftedollar.com/orleans-fsharp/release-status/#the-500-project-template-needs-a-one-line-contract-correction);
 updating the template package does not rewrite existing source.
 
-For contributor work against repository changes, clone the repository and install
-`./orleans-fsharp/templates` instead. See [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) for
+For contributor work against repository changes, run `dotnet new install ./templates` from
+the repository root instead. See [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) for
 the stable release and its production boundaries.
 
 ## Choose the grain shape
@@ -655,7 +810,8 @@ the stable release and its production boundaries.
 
 ## Evolve a deployed application
 
-Treat these as separate compatibility gates:
+Use [Rolling Updates and Rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/) to decide when the old binary can
+still take over. Treat these as separate compatibility checks:
 
 1. Route old and new callers with [contract versioning](https://neftedollar.com/orleans-fsharp/functional-grains/#operation-rename-and-contract-version).
 2. Keep stored state readable with [versioned state and upcasters](https://neftedollar.com/orleans-fsharp/serialization/#versioned-state-and-upcasters).
@@ -708,7 +864,8 @@ README says otherwise. Run commands are shown from the repository root.
 
 - New to the library: **Hello World**, then **Chat Room**.
 - Evaluating Orleans feature coverage: **Feature Tour**.
-- Building an event-sourced service: **Bank Account**.
+- Building an event-sourced service: follow the [Bank Account fold](https://neftedollar.com/orleans-fsharp/event-sourcing/#overview),
+  run **Bank Account**, then [rehearse an upgrade and rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/).
 - Calling from C#: run `examples/chat-room/src/Interop`.
 - Checking production observability: **Orleans Dashboard**.
 - Looking for domain-oriented F#: **Order Processing** and **Typesafe IDs**.
@@ -797,13 +954,22 @@ At the call site, `CounterApi.ref factory "orders"` returns the record itself. C
 | Handler semantics, observers, streams, and streaming replies | [Calls and Delivery](https://neftedollar.com/orleans-fsharp/functional-grains/delivery-and-streaming/) |
 | Stateless workers, placement, migration, and transactions | [Placement and Transactions](https://neftedollar.com/orleans-fsharp/functional-grains/placement-and-transactions/) |
 | Events as the durable source of truth | [Event Sourcing](https://neftedollar.com/orleans-fsharp/event-sourcing/) |
+| Upgrade a live cluster and rehearse rollback | [Rolling Updates and Rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/) |
 | Every builder operation and edge case | [Complete Reference](https://neftedollar.com/orleans-fsharp/functional-grains/) |
 
 ## Which example is canonical?
 
-[Getting Started](https://neftedollar.com/orleans-fsharp/getting-started/) and [Testing](https://neftedollar.com/orleans-fsharp/testing/) share the Counter above.
-[Chat Room](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/chat-room) is the
-canonical multi-feature application and includes a C# caller.
+- **Counter** teaches the four pieces. Follow [Getting Started](https://neftedollar.com/orleans-fsharp/getting-started/) to run it
+  and [Testing](https://neftedollar.com/orleans-fsharp/testing/) to exercise its handlers.
+- **Chat Room** introduces domain keys and richer messages. [Contracts and Keys](https://neftedollar.com/orleans-fsharp/functional-grains/contracts/)
+  and the [reference](https://neftedollar.com/orleans-fsharp/functional-grains/#overview) share a teaching contract (v1).
+  The [runnable application](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/chat-room)
+  has its own v2 contract and a C# caller. They are not interchangeable.
+- **Bank Account** introduces [event sourcing](https://neftedollar.com/orleans-fsharp/event-sourcing/). The
+  [runnable project](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/bank-account)
+  extends the example with a replay check.
+
+See [Examples](https://neftedollar.com/orleans-fsharp/examples/) for the launch commands.
 [Feature Tour](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/feature-tour)
 exercises the broader Orleans surface against a live silo.
 
@@ -832,7 +998,26 @@ A functional contract binds four identities which must remain deliberate across 
 | `'Api` | Record of callable operations |
 | `grainType` + `version` | Orleans-visible wire identity and routing version |
 
+The [Chat Room walkthrough](https://neftedollar.com/orleans-fsharp/functional-grains/#overview) uses this complete contract.
+Put it in `Room.fs` before your handlers. The `history` and `typing` policies below select fields
+of the same record you call; they do not introduce new operations.
+
 ```fsharp
+namespace Chat.Contracts
+
+open System
+open System.Collections.Generic
+open System.Threading.Tasks
+open Orleans.FSharp
+
+[<Struct>]
+type UserId = private UserId of string
+
+[<RequireQualifiedAccess>]
+module UserId =
+    let create value = UserId value
+    let value (UserId value) = value
+
 [<Struct>]
 type RoomId = private RoomId of string
 
@@ -841,39 +1026,69 @@ module RoomId =
     let create value = RoomId value
     let value (RoomId value) = value
 
-let roomContract =
-    grainContract<RoomActor, RoomId, RoomApi> {
-        grainType "chat.room"
-        version 1
-        stringKeyMapped RoomId.value RoomId.create
-        readOnly (_.history)
-        oneWay (_.typing)
-    }
+type PostMessage =
+    { author: UserId
+      text: string }
+
+type PostError =
+    | NotMember
+    | EmptyMessage
+
+type HistoryRequest =
+    { take: int
+      beforeSequence: int64 option }
+
+type ChatMessage =
+    { sequence: int64
+      author: UserId
+      text: string
+      sentAt: DateTimeOffset }
+
+type Typing =
+    { user: UserId
+      isTyping: bool }
+
+type RoomActor = private RoomActor of unit
+
+[<NoEquality; NoComparison>]
+type RoomApi =
+    { join: UserId -> Task<unit>
+      say: PostMessage -> Task<Result<int64, PostError>>
+      history: HistoryRequest -> Task<ChatMessage list>
+      typing: Typing -> Task<unit>
+      tail: int -> IAsyncEnumerable<ChatMessage> }
+
+[<RequireQualifiedAccess>]
+module RoomApi =
+    let contract =
+        grainContract<RoomActor, RoomId, RoomApi> {
+            grainType "chat.room"
+            version 1
+            stringKeyMapped RoomId.value RoomId.create
+
+            readOnly (_.history)
+            oneWay (_.typing)
+            alwaysInterleave (_.typing)
+        }
+
+    let ref = FunctionalGrain.ref contract
+    let rawRef = FunctionalGrain.rawRef contract
 ```
 
-The key mapping must round-trip and stay stable. Changing it can address a different grain and
-therefore a different persisted state even when the F# key type is unchanged.
+`RoomApi.ref factory (RoomId.create "general")` binds the room's API. The key mapping must
+round-trip and stay stable. Changing it can address a different grain and therefore different
+persisted state even when the F# key type is unchanged.
 
 ## One operation, one argument
 
 Each API field is either:
 
-- `'Argument -> Task<'Reply>` for one reply; or
-- `'Argument -> IAsyncEnumerable<'Item>` for a streaming reply.
+- `'Argument -> Task<'Reply>` for one reply, like `history`; or
+- `'Argument -> IAsyncEnumerable<'Item>` for a streaming reply, like `tail`.
 
-Group several domain values in a named record:
-
-```fsharp
-type Typing =
-    { user: UserId
-      isTyping: bool }
-
-type RoomApi =
-    { typing: Typing -> Task<unit> }
-```
-
-A tuple such as `UserId * bool` is a different wire shape. Do not introduce it later as an
-alternative spelling for `Typing`.
+`typing` takes **one** record with two fields. Call `room.typing { user = alice; isTyping = true }`
+with a `UserId` named `alice`. A tuple such as `UserId * bool` is a different wire shape, not
+another spelling for `Typing`.
 
 ## Operation IDs and versions
 
@@ -927,38 +1142,43 @@ processes. Contract compatibility does not prove stored state or event compatibi
 | Model | Use when |
 |---|---|
 | `defaultState` / `initialState` | State may disappear when the activation is collected |
-| `stateFrom` / `usePersistentState` | Current state must survive deactivation and silo restart |
-| `journaledGrainFor` | State must be rebuilt as a fold over durable events |
+| `stateFrom` / `usePersistentState` | Explicitly save the current state to a named provider |
+| `journaledGrainFor` | Model changes as events, as in [Bank Account](https://neftedollar.com/orleans-fsharp/event-sourcing/#overview) |
 
-A persistent descriptor names both the logical state element and its Orleans provider:
+## Persist the Counter
+
+Keep the [Counter contract](https://neftedollar.com/orleans-fsharp/functional-runtime/#the-four-pieces) and **replace** its definition
+with the one below. The descriptor names one state element (`count`) and its Orleans provider
+(`Counters`). Register the provider on the silo first. For local tests, `addMemoryStorage "Counters"`
+survives deactivation but **not a silo restart**. For restart durability use an
+[external store](https://neftedollar.com/orleans-fsharp/silo-configuration/#storage-providers) under the same provider name.
 
 ```fsharp
-type AccountState = { balance: decimal }
-
-[<RequireQualifiedAccess>]
-module AccountState =
-    let empty = { balance = 0m }
-    let deposit amount state = { state with balance = state.balance + amount }
-
-let accountState =
-    PersistentState.create<AccountState> "account" "Default"
+let countState =
+    PersistentState.create<int> "count" "Counters"
     |> PersistentState.withCodec FunctionalPersistenceCodec.FSharpJson
 
-let accountDefinition =
-    grainFor AccountApi.contract {
-        initialState (fun _ -> AccountState.empty)
-        stateFrom accountState
+let persistentCounter =
+    grainFor CounterApi.contract {
+        defaultState (fun () -> 0)
+        stateFrom countState
 
-        handle (_.deposit) (fun context state amount ->
+        handle (_.increment) (fun context count () ->
             task {
-                let next = AccountState.deposit amount state
-                let storage = context.persistentState accountState
+                let next = count + 1
+                let storage = context.persistentState countState
                 storage.State <- next
                 do! storage.WriteStateAsync()
-                return next, next.balance
+                return next, next
             })
+
+        handleQuery (_.value) (fun _ count () -> task { return count })
     }
 ```
+
+Returning `next` alone only updates the activation. Here the caller receives a successful
+reply **after** the provider acknowledges the write. A timeout does not prove the write failed.
+For a complete multi-operation example see [Chat Room](https://neftedollar.com/orleans-fsharp/functional-grains/#persistence-model).
 
 Use a unique state name for each element. Several persistent facets are independent Orleans writes,
 not an implicit transaction; use Orleans transactions when atomicity spans elements or grains.
@@ -975,12 +1195,10 @@ formats deserialize the same F# type.
 
 ## Activation order
 
-The runtime restores persistent state or replays the journal before application activation hooks.
-Use hooks to validate restored values and establish activation-local resources; do not postpone an
-important durable write until deactivation.
-
-- `onActivate` runs after state is ready.
-- `onLifecycle` targets an explicit Orleans lifecycle stage.
+- `onLifecycle` targets an Orleans lifecycle stage. Even `Last` runs **before** the functional
+  state is initialized, so this hook does not receive it.
+- `onActivate` runs after the state has been initialized, restored or replayed. Use it to
+  validate that state and establish activation-local resources.
 - `onDeactivate` is cleanup, not a durability guarantee.
 
 ## Timers and reminders
@@ -1016,20 +1234,22 @@ migration.
 | Decoupled provider-backed pub/sub | Orleans stream or broadcast channel |
 | Items produced by one call | API field returning `IAsyncEnumerable<'Item>` |
 
-A normal handler returns state and reply; a query returns only the reply:
+With the [Counter contract](https://neftedollar.com/orleans-fsharp/functional-runtime/#the-four-pieces) in scope,
+a normal handler returns state and reply; a query returns only the reply:
 
 ```fsharp
-grainFor CounterApi.contract {
-    defaultState (fun () -> 0)
+let counter =
+    grainFor CounterApi.contract {
+        defaultState (fun () -> 0)
 
-    handle (_.increment) (fun _ state () ->
-        task {
-            let next = state + 1
-            return next, next
-        })
+        handle (_.increment) (fun _ state () ->
+            task {
+                let next = state + 1
+                return next, next
+            })
 
-    handleQuery (_.value) (fun _ state () -> task { return state })
-}
+        handleQuery (_.value) (fun _ state () -> task { return state })
+    }
 ```
 
 The contract must mark a `handleQuery` operation `readOnly`. This makes the no-state-write
@@ -1086,12 +1306,17 @@ incompatible with durable state and reminders. Its one-argument form proactively
 workers; use `statelessWorker maxLocalWorkers false` when `collectionAge` should govern idle
 deactivation instead.
 
+To place the [Counter](https://neftedollar.com/orleans-fsharp/functional-runtime/#the-four-pieces) based on resource usage,
+replace its definition with this one. It is an ordinary grain, not a stateless worker:
+
 ```fsharp
-grainFor RouterApi.contract {
-    defaultState (fun () -> ())
-    placement ResourceOptimized
-    handleQuery (_.route) route
-}
+let placedCounter =
+    grainFor CounterApi.contract {
+        defaultState (fun () -> 0)
+        placement ResourceOptimized
+        handle (_.increment) (fun _ n () -> task { return n + 1, n + 1 })
+        handleQuery (_.value) (fun _ n () -> task { return n })
+    }
 ```
 
 Placement is advisory over the currently compatible silos. Test the topology you deploy; a
@@ -1303,23 +1528,28 @@ weight that still has to be read as if it meant something. `handleQuery` binds t
 the reply alone:
 
 ```fsharp
+open System.Threading.Tasks
+open Orleans.FSharp
+
+[<NoEquality; NoComparison>]
 type CounterApi =
-    { increment: int -> Task<int>
+    { increment: unit -> Task<int>
       value: unit -> Task<int> }
 
 let counterContract =
     contract<string, CounterApi> {
         grainType "counter"
+        version 1
         stringKey
         readOnly (_.value)        // required by handleQuery
     }
 
-grainFor counterContract {
-    defaultState (fun () -> 0)
-
-    handle (_.increment) (fun _ctx n (by: int) -> task { return n + by, n + by })
-    handleQuery (_.value) (fun _ctx n () -> task { return n })
-}
+let counterDefinition =
+    grainFor counterContract {
+        defaultState (fun () -> 0)
+        handle (_.increment) (fun _ n () -> task { return n + 1, n + 1 })
+        handleQuery (_.value) (fun _ n () -> task { return n })
+    }
 ```
 
 `handleQuery` is sugar over `handle` and nothing else: the handler is wrapped into an ordinary
@@ -1352,15 +1582,21 @@ the runtime already refuses an append (it may run beside another turn, so its ev
 ordered against nothing), and the sugar states what was true anyway:
 
 ```fsharp
-journaledGrainFor counterContract {
-    initialEventState (fun _ -> 0)
-    apply (fun n (Added by) -> n + by)          // type CounterEvent = Added of int
-    logProvider "LogStorage"
+type CounterEvent = Incremented
 
-    handle (_.increment) (fun _ctx n (by: int) -> task { return [ Added by ], n + by })
-    handleQuery (_.value) (fun _ctx n () -> task { return n })
-}
+let journaledCounter =
+    journaledGrainFor counterContract {
+        initialEventState (fun _ -> 0)
+        apply (fun n Incremented -> n + 1)
+        logProvider "LogStorage"
+
+        handle (_.increment) (fun _ n () -> task { return [ Incremented ], n + 1 })
+        handleQuery (_.value) (fun _ n () -> task { return n })
+    }
 ```
+
+Choose **one** of these definitions for this contract. The journaled alternative also needs a
+[log-consistency provider and storage](https://neftedollar.com/orleans-fsharp/event-sourcing/#hosting).
 
 ## Why the actor brand
 
@@ -1401,6 +1637,7 @@ let counterContract =
         grainType "counter"
         version 1
         stringKey
+        readOnly (_.value)
     }
 ```
 
@@ -3532,6 +3769,7 @@ Generalized deserialization resolves declared CLR types. Accept payloads only fr
 
 - [Functional Grain Runtime](https://neftedollar.com/orleans-fsharp/functional-grains/)
 - [Event Sourcing](https://neftedollar.com/orleans-fsharp/event-sourcing/)
+- [Rolling Updates and Rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/)
 - [Silo Configuration](https://neftedollar.com/orleans-fsharp/silo-configuration/)
 - [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/)
 
@@ -3629,7 +3867,7 @@ Use first-class terminal callbacks when error and completion are part of the con
 
 ```fsharp
 let handlers =
-    StreamHandlers.create (fun event -> processEvent event)
+    StreamHandlers.create processEvent
     |> StreamHandlers.withError (fun error -> recordFailure error)
     |> StreamHandlers.withCompletion (fun () -> markComplete ())
 
@@ -3673,16 +3911,11 @@ Convert a stream to a `TaskSeq<'T>` for pull-based consumption with backpressure
 
 ```fsharp
 open FSharp.Control
+open System.Threading.Tasks
 open Orleans.FSharp.Streaming
 
-let consume stream =
-    task {
-        let events = Stream.asTaskSeq stream
-
-        // Process events as they arrive.
-        for event in events do
-            do! processEvent event
-    }
+let consume stream (processEvent: 'T -> Task<unit>) =
+    Stream.asTaskSeq stream |> TaskSeq.iterAsync processEvent
 ```
 
 Internally, `asTaskSeq` uses a bounded `Channel` with capacity 1000 and
@@ -3699,15 +3932,16 @@ When a pull-based consumer also owns a durable checkpoint, keep the provider cur
 item instead of dropping it:
 
 ```fsharp
-let consumeWithCheckpoints stream =
-    task {
-        for (event, token) in Stream.asTaskSeqWithToken stream do
+let consumeWithCheckpoints stream (processEvent: 'T -> Task<unit>) saveCheckpoint =
+    Stream.asTaskSeqWithToken stream
+    |> TaskSeq.iterAsync (fun (event, token) ->
+        task {
             do! processEvent event
 
             match token with
             | Some cursor -> do! saveCheckpoint cursor
             | None -> () // The selected provider does not expose cursors.
-    }
+        })
 ```
 
 `asTaskSeqWithToken` has the same bounded-channel, lazy-subscription, cancellation, and disposal
@@ -3720,11 +3954,12 @@ behavior as `asTaskSeq`. A checkpoint must be persisted only after its correspon
 Subscribe from a specific sequence token to resume processing from a checkpoint:
 
 ```fsharp
-let! subscription =
-    Stream.subscribeFrom stream savedToken (fun event ->
-        task {
-            processEvent event
-        })
+open System.Threading.Tasks
+open Orleans.Streams
+open Orleans.FSharp.Streaming
+
+let subscribeFromCheckpoint stream savedToken (processEvent: 'T -> Task<unit>) =
+    Stream.subscribeFrom stream savedToken processEvent
 ```
 
 This works on any rewindable stream provider — Orleans' in-memory streams and Event Hubs both
@@ -3732,43 +3967,42 @@ are; a non-rewindable provider rejects the token.
 
 ### Getting the cursor to save
 
-`subscribeWithToken` is the subscribe whose handler receives each event's own sequence token —
-that token *is* the checkpoint:
+`subscribeWithToken` gives the handler each event's own sequence token. Await processing before
+persisting that token as the checkpoint; if processing fails or no token is supplied, leave the
+checkpoint unchanged:
 
 ```fsharp
-let mutable checkpoint : StreamSequenceToken option = None
+let checkpointHandler (processEvent: 'T -> Task<unit>)
+    (saveCheckpoint: StreamSequenceToken -> Task<unit>) event token =
+    task {
+        do! processEvent event
+        match token with
+        | Some cursor -> do! saveCheckpoint cursor
+        | None -> ()
+    }
 
-let! subscription =
-    Stream.subscribeWithToken stream (fun event token ->
-        task {
-            processEvent event
-            checkpoint <- token   // save it wherever you keep your position
-        })
+let subscribeWithCheckpoints stream processEvent saveCheckpoint =
+    Stream.subscribeWithToken stream (checkpointHandler processEvent saveCheckpoint)
 ```
 
-The token is `Some` on a rewindable provider and `None` on one that supplies no cursor — the same
-reading as `context.streamSequenceToken` on the [functional grain runtime](https://neftedollar.com/orleans-fsharp/functional-grains/).
-Save it *after* the event is processed: the token belongs to the event you just handled.
+The token is `None` if the provider supplies no cursor, just like `context.streamSequenceToken`
+on the [functional grain runtime](https://neftedollar.com/orleans-fsharp/functional-grains/).
 
 To resume and keep checkpointing, use `subscribeFromWithToken`, which is `subscribeFrom` with the
 cursor-carrying handler:
 
 ```fsharp
-let! resumed =
-    Stream.subscribeFromWithToken stream savedToken (fun event token ->
-        task {
-            processEvent event
-            checkpoint <- token
-        })
+let subscribeFromWithCheckpoints stream savedToken processEvent saveCheckpoint =
+    Stream.subscribeFromWithToken stream savedToken (checkpointHandler processEvent saveCheckpoint)
 ```
 
 Two behaviours are worth knowing before you rely on this, both measured against Orleans' memory
 streams in `tests/Orleans.FSharp.Integration/StreamingIntegrationTests.fs`:
 
-- **A new subscription's rewind is inclusive.** The event that produced `savedToken` is delivered again, so a
-  handler that resumes from its last processed event will see that event twice. Checkpoint what
-  you have completed and make the handler idempotent, or save the token before processing if
-  at-most-once is what you want.
+- **A new subscription's rewind is inclusive.** Replay starts at `savedToken`, so the event
+  already checkpointed can arrive again. A crash after processing but before saving the cursor
+  can also lead to reprocessing. Make side effects idempotent or durably deduplicate by a stable
+  event ID. Saving first risks skipping unfinished work; it does not prevent duplicate delivery.
 - **The backlog arrives with the next delivery cycle, not immediately.** A resumed subscription
   that then sits idle received nothing at all for 30 seconds; a single further publish to the
   stream flushed the whole backlog from the checkpoint plus the new event. On a live stream this
@@ -3785,10 +4019,8 @@ streams in `tests/Orleans.FSharp.Integration/StreamingIntegrationTests.fs`:
 After a grain reactivates, existing durable subscriptions need new handlers:
 
 ```fsharp
-do! Stream.resumeAll stream (fun event ->
-    task {
-        processEvent event
-    })
+let resumeSubscriptions stream (processEvent: 'T -> System.Threading.Tasks.Task<unit>) =
+    Stream.resumeAll stream processEvent
 ```
 
 Use `resume` / `resumeFrom` for one subscription with `StreamHandlers`, `resumeBatch` /
@@ -4240,7 +4472,7 @@ let accountDefinition =
 
 For clarity, this first example assumes callers pass positive amounts. In a real money domain,
 validate the amount with a smart constructor (or return a typed `Result`) before raising an event;
-otherwise a negative deposit is indistinguishable from a withdrawal in the journal.
+otherwise a negative deposit reduces the balance and a negative withdrawal increases it.
 
 Calling it is exactly the same as calling any other functional grain — the definition kind is
 invisible to a caller:
@@ -4383,11 +4615,9 @@ explicitly. A stored future version or a missing step fails with a schema diagno
 are pure synchronous functions: keep old CLR types and the full chain deployed for as long as an
 old event or snapshot can remain in storage.
 
-This gives N+1 code forward-read compatibility; it cannot make an older N binary understand data
-already written in the N+1 schema. For a rollback-safe rollout, deploy reader support before
-raising the write version, drain old binaries, then enable the new writer. Once new-schema records
-exist, rollback only to a bridge binary which also understands that schema. Transport compatibility
-and durable schema compatibility are separate gates.
+This lets N+1 read older records; it does not let N read a newer schema. See
+[Rolling updates and rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/#deploy-and-decide-whether-to-roll-back) for the
+reader-first rollout and the boundary for returning to N.
 
 The pipelines govern the runtime-owned adaptor envelopes. A custom
 `IFunctionalJournalStorage<'Key,'State,'Event>` receives current typed values and still owns its
@@ -4430,13 +4660,17 @@ that implementation owns its database schema and may use JSON, binary columns, a
 or no serializer at all. Provider-wide `FSharpJsonGrainStorageSerializer` likewise does not control
 a custom `IFunctionalJournalStorage`, because that path does not write through `IGrainStorage`.
 
-`Read` returns `FunctionalJournalRead<'State,'Event>`: `Snapshot = None` starts at
-`initialEventState`, and `Events` is the ordered tail the runtime folds with the definition's one
-authoritative `apply`. `Append` receives `FunctionalJournalWrite<'State,'Event>` and must obey the
-same contract as Orleans' custom interface: compare-and-swap on `ExpectedVersion`, append the
-batch atomically, and advance the durable version by `Events.Count`. A supplied snapshot has the
-resulting version and state; the store may discard every event represented by it in that same
-write. `FunctionalJournalStorageIdentity<'Key>` contains the grain type, complete `GrainId`, and
+`Read` returns `FunctionalJournalRead<'State,'Event>`. With a snapshot at version `s`, the
+runtime starts from its state and folds only the ordered `Events` after `s`. With `Snapshot = None`,
+it starts at `initialEventState` and version `0`, so `Events` must contain the full history.
+The resulting journal version is the starting version plus the tail length; do not return events
+already represented by the snapshot.
+
+`Append` receives `FunctionalJournalWrite<'State,'Event>`: compare-and-swap on `ExpectedVersion`,
+append the batch atomically, and advance the durable version by `Events.Count`. A supplied
+snapshot contains the state at that resulting version. Your store may discard events covered by
+the snapshot in the same atomic write; taking a snapshot does not itself advance the version.
+`FunctionalJournalStorageIdentity<'Key>` contains the grain type, complete `GrainId`, and
 decoded key, so one singleton store can safely serve several grain types.
 
 When Orleans' CustomStorage adaptor calls `Read` or appends events, it treats an ordinary exception
@@ -4578,14 +4812,24 @@ this library's:
 
 ### `apply` failures
 
-A fold that throws is caught by Orleans' adaptors, logged, and skipped — the view simply does
-not advance, and the *event stays in the journal*, so every later activation replays it and
-skips it again. Before submitting a batch, the runtime decodes the encoded events and folds
-them over the tentative state, which includes earlier explicit submissions. It also encodes and
-reads each intermediate view. If a step fails, the batch is not submitted. When a competing
-write changes the journal position, the runtime repeats these checks against the new prefix
-before retrying the events; it does not rerun the handler. A failure while replaying an
-existing journal prevents the activation from serving an incomplete view.
+The native [Orleans LogStorage adaptor](https://github.com/dotnet/orleans/blob/v10.1.0/src/Orleans.EventSourcing/LogStorage/LogViewAdaptor.cs)
+can catch and log a failed view update, skip that fold, and advance the log position anyway.
+It does not remove the durable entry. This is adaptor behavior, not the result a functional
+caller should expect from Orleans.FSharp 5.1.1:
+
+- **Before append:** the runtime decodes the encoded events, folds them over tentative state
+  (including earlier explicit submissions), and encodes and reads each intermediate view. If
+  validation fails, that batch is not appended; earlier submissions are not undone. After a
+  competing write, an unconditional retry revalidates the same event bytes against the new
+  prefix without rerunning the handler. A conflicting conditional append returns `false`.
+- **During replay:** if an existing entry cannot be folded, activation fails rather than
+  serving a partial view. This also applies to a failing tail fold after a custom snapshot.
+  If a confirmed view update fails on a running activation, the runtime surfaces the failure
+  and requests deactivation. None of these paths repairs or removes the offending durable data.
+
+The [failing-fold integration test](https://github.com/Neftedollar/orleans-fsharp/blob/main/tests/Orleans.FSharp.Integration/FunctionalPhaseEIntegrationTests.fs)
+checks the pre-append case: the call fails, the journal version stays at `1`, and the balance
+remains `5` after recycling the activation.
 
 ---
 
@@ -4817,7 +5061,7 @@ See [calling-from-csharp.md](https://neftedollar.com/orleans-fsharp/calling-from
   single-cluster.
 - **No downcasting or automatic rollback of newly written schemas.** `eventSchema` and
   `stateSchema` upcast older envelopes into the current types. They do not make a previous binary
-  understand a newer schema; use a reader-first bridge rollout as described above.
+  understand a newer schema.
 - **No transactions.** See the table above.
 - **Event-history reads are provider-dependent.** `retrieveConfirmedEvents` works with
   `LogStorage`; `StateStorage` has discarded the entries, and Orleans' CustomStorage adaptor does
@@ -4851,6 +5095,8 @@ Orleans**. A provider registered entirely by hand therefore has to ride along wi
 
 ## Next steps
 
+- [Bank Account](https://github.com/Neftedollar/orleans-fsharp/tree/main/examples/bank-account) — run a richer account and verify replay after deactivation
+- [Rolling Updates and Rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/) — rehearse a schema change on existing accounts
 - [Functional Grains](https://neftedollar.com/orleans-fsharp/functional-grains/) -- the `grainContract` / `grainFor` model this builds on
 - [Calling from C#](https://neftedollar.com/orleans-fsharp/calling-from-csharp/) -- the facade over a journaled contract
 - [Testing](https://neftedollar.com/orleans-fsharp/testing/) -- property testing of folds and handlers
@@ -6140,7 +6386,9 @@ open Microsoft.Extensions.Hosting
 type CounterActor = private CounterActor of unit
 
 [<NoEquality; NoComparison>]
-type CounterApi = { increment: unit -> Task<int> }
+type CounterApi =
+    { increment: unit -> Task<int>
+      value: unit -> Task<int> }
 
 [<RequireQualifiedAccess>]
 module CounterApi =
@@ -6149,6 +6397,7 @@ module CounterApi =
             grainType "counter"
             version 1
             stringKey
+            readOnly (_.value)
         }
 
     let ref = FunctionalGrain.ref contract
@@ -9939,13 +10188,16 @@ open Orleans.FSharp
 type CounterActor = private CounterActor of unit
 
 [<NoEquality; NoComparison>]
-type CounterApi = { increment: unit -> Task<int> }
+type CounterApi =
+    { increment: unit -> Task<int>
+      value: unit -> Task<int> }
 
 let counterContract =
     grainContract<CounterActor, string, CounterApi> {
         grainType "counter"
         version 1
         stringKey
+        readOnly (_.value)
     }
 
 let increment (grainFactory: Orleans.IGrainFactory) =
@@ -9966,7 +10218,10 @@ minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
 
 ## Does event sourcing support snapshots?
 
-Yes. `journaledGrainFor` supports Orleans log-consistency providers and typed custom storage. Snapshot policy can be configured globally and overridden per grain definition; the definition-level policy wins.
+Application-controlled snapshots require Orleans `CustomStorage` and a typed
+`IFunctionalJournalStorage` implementation. A per-definition snapshot policy overrides the
+silo default unless it is `Inherit`. `StateStorage` keeps the latest view without history;
+`LogStorage` replays the full log. See [Custom storage and snapshots](https://neftedollar.com/orleans-fsharp/event-sourcing/#custom-storage-and-snapshots).
 
 ## Do streams, broadcasts, timers, and reminders work on journaled grains?
 
@@ -9974,11 +10229,9 @@ Yes. Journaled definitions support `onStream`, `onBroadcast`, `onTimer`, and `on
 
 ## Can a functional grain survive a rolling update and schema change?
 
-Transport versions participate in native Orleans routing, and the integration suite runs separate
-N/N+1 silo binaries plus rollback. Durable compatibility is configured separately:
-`PersistentState.withSchema`, journal `stateSchema`, and journal `eventSchema` provide typed
-upcasters. New-schema writes still cannot be read by an older binary, so use a reader-first bridge
-release when rollback must remain possible.
+Yes, if both routing and durable data are compatible. Orleans can route mixed contract versions,
+but after an N-incompatible write, rolling back to original N is no longer safe. A compatible
+rollback binary is yours to build and verify. See [Rolling updates and rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/).
 
 ## What stream-provider surface is covered?
 

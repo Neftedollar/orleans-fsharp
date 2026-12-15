@@ -202,7 +202,7 @@ Fable, and type-safe IDs.
 | Configure a host or client | [Silo configuration](docs/silo-configuration.md) · [Client configuration](docs/client-configuration.md) |
 | Choose serialization and persistence formats | [Serialization](docs/serialization.md) |
 | Add streams or streaming replies | [Streams](docs/streaming.md) · [Server-streaming replies](docs/streaming-replies.md) |
-| Test deployment compatibility | [Testing](docs/testing.md) · [Release status](docs/release-status.md) |
+| Test deployment compatibility | [Rolling updates and rollback](docs/rolling-updates.md) · [Testing](docs/testing.md) · [Release status](docs/release-status.md) |
 | Look up an API | [API reference](docs/api-reference.md) |
 
 ## Packages

@@ -23,7 +23,8 @@ README says otherwise. Run commands are shown from the repository root.
 
 - New to the library: **Hello World**, then **Chat Room**.
 - Evaluating Orleans feature coverage: **Feature Tour**.
-- Building an event-sourced service: **Bank Account**.
+- Building an event-sourced service: follow the [Bank Account fold](event-sourcing.md#overview),
+  run **Bank Account**, then [rehearse an upgrade and rollback](rolling-updates.md).
 - Calling from C#: run `examples/chat-room/src/Interop`.
 - Checking production observability: **Orleans Dashboard**.
 - Looking for domain-oriented F#: **Order Processing** and **Typesafe IDs**.
