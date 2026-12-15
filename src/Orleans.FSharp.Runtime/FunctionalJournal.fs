@@ -63,6 +63,18 @@ type internal FunctionalJournalHost
 
     /// The first exception an <c>apply</c> fold threw, which Orleans would otherwise swallow.
     let mutable foldFailure: exn = null
+    let mutable replayComplete = false
+
+    // A tentative view is a disposable copy. During conflict resolution Orleans can
+    // briefly fold the losing suffix over the winning prefix before discarding it.
+    let mutable invalidTentative: (FunctionalJournalView * exn) option = None
+
+    // Explicit raises do not wait for storage. Keep their confirmation (including
+    // any conflict retry) available to confirmEvents and refreshJournal.
+    let mutable submitted = Task.CompletedTask
+    let mutable clearing = false
+    let mutable appendsInFlight = 0
+    let mutable drained: TaskCompletionSource<unit> option = None
 
     /// A deterministic custom-storage failure tunneled through Orleans' catch-all retry loop.
     /// The field stays set until this activation is deactivated: treating the adaptor's fallback
@@ -139,8 +151,7 @@ type internal FunctionalJournalHost
             this.InitialState
 
     /// <summary>
-    /// Fold the events onto the current confirmed state before anything is submitted, so a fold
-    /// that throws fails the turn with NOTHING appended.
+    /// Preflight the actual encoded batch against the tentative view before submitting it.
     /// </summary>
     /// <remarks>
     /// It is not belt and braces, it is the only place the check can be made. Both Orleans
@@ -151,32 +162,40 @@ type internal FunctionalJournalHost
     /// poisoned journal into a failed call. It is sound precisely because <c>apply</c> is required
     /// to be pure: running it twice for the same event has no effect other than the cost.
     /// </remarks>
-    /// <param name="events">The boxed events about to be submitted, folded in order over the current tentative state.</param>
-    /// <exception cref="System.InvalidOperationException">The <c>apply</c> fold threw for one of <paramref name="events"/>.</exception>
-    member private this.EnsureFoldable(events: obj list) =
+    member private this.ValidateEntries(entries: FunctionalJournalEntry list) =
         // A caller may already have used context.raiseEvent(s), so validate a later batch over
         // the same tentative prefix Orleans will actually fold it onto, not over the older
         // confirmed view.
         let mutable state = (this :> IFunctionalJournalAccess).Tentative
 
-        for event in events do
-            try
-                state <- blueprint.Apply state event
-            with cause ->
-                failCause
-                    JournalStage
-                    $"the 'apply' fold of grain type '{grainTypeName}' failed for an event raised by grain '{grainContext.GrainId}'. Nothing was appended: the fold is run over the tentative state before the events are submitted, because Orleans' adaptors fold an entry only after the storage write that made it durable — an event whose fold throws would otherwise stay in the journal and fail every later replay."
-                    cause
+        for entry in entries do
+            // LogStorage persists the entry before UpdateView. Exercise the same reader,
+            // fold, and view codec for *each* entry, not just the final batch state.
+            let decoded = this.DecodeEvent(entry.SchemaVersion, entry.CodecId, entry.Payload)
+            let next =
+                try
+                    blueprint.Apply state decoded
+                with cause ->
+                    failCause
+                        JournalStage
+                        $"the 'apply' fold of grain type '{grainTypeName}' failed for an event raised by grain '{grainContext.GrainId}'. Nothing was appended: the fold is run over the tentative state before the events are submitted."
+                        cause
+            state <- this.ValueOf(this.View next)
 
-    /// <summary>Raise the fold failure this host recorded, if any, and forget it.</summary>
+    /// <summary>Fail closed until reactivation: the adaptor skipped a durable event.</summary>
     /// <param name="stage">What the caller was doing, folded into the exception message (e.g. "replaying the journal").</param>
-    /// <exception cref="System.InvalidOperationException">A previous <c>apply</c> fold failed and has not yet been rethrown.</exception>
+    /// <exception cref="System.InvalidOperationException">An adaptor fold failed.</exception>
     member private _.RethrowFoldFailure(stage: string) =
         match foldFailure with
         | null -> ()
         | cause ->
-            foldFailure <- null
-
+            // A failed activation is already discarded by Orleans. Deactivating it here
+            // would turn the schema/replay error into a generic forwarding rejection.
+            if replayComplete then
+                grainContext.Deactivate(
+                    DeactivationReason(DeactivationReasonCode.ApplicationError, "Functional journal view update failed."),
+                    CancellationToken.None
+                )
             failCause
                 JournalStage
                 $"the 'apply' fold of grain type '{grainTypeName}' failed while {stage} for grain '{grainContext.GrainId}'. Orleans' log-view adaptor catches and logs a failing fold and continues with an unchanged view, which would leave this activation holding a state that is not the fold of its own journal, so the failure is raised here instead."
@@ -238,6 +257,56 @@ type internal FunctionalJournalHost
                 JournalStage
                 $"the journal of grain type '{grainTypeName}' was used before its log-view adaptor was installed."
         | _ -> adaptor
+
+    /// Admit writes before their first await. Clear must also wait for returned
+    /// batches and manual snapshots still waiting on a previous explicit raise.
+    member private _.AdmitWrite() =
+        if clearing then
+            fail JournalStage "Cannot submit events while the journal is being cleared."
+
+        appendsInFlight <- appendsInFlight + 1
+        { new IDisposable with
+            member _.Dispose() =
+                appendsInFlight <- appendsInFlight - 1
+                if appendsInFlight = 0 then
+                    drained |> Option.iter (fun signal -> signal.TrySetResult() |> ignore) }
+
+    /// Bind the checked batch to its exact position. A competing writer may make
+    /// even a pure fold invalid; only retry after validating against its new prefix.
+    member private this.Append(events: obj list, forceSnapshot, conditional, waitForSubmitted) =
+        // Snapshot the payload synchronously, even for a fire-and-confirm-later raise.
+        // A retry must not observe later mutations of the caller's event object.
+        let last = events.Length - 1
+        let entries = events |> List.mapi (fun i event -> this.Entry(event, forceSnapshot && i = last))
+        // Explicit raises must still reject invalid events synchronously.
+        if not waitForSubmitted then this.ValidateEntries entries
+        task {
+            use _admission = this.AdmitWrite()
+            if waitForSubmitted then
+                do! this.ConfirmSubmitted()
+                this.ValidateEntries entries
+            let! accepted = this.Adaptor.TryAppendRange entries
+            this.RethrowJournalFailure "appending events"
+            let mutable confirmed = accepted
+            while not confirmed && not conditional do
+                this.ValidateEntries entries
+                let! written = this.Adaptor.TryAppendRange entries
+                this.RethrowJournalFailure "appending events"
+                confirmed <- written
+            return confirmed
+        }
+
+    member private this.ConfirmSubmitted() =
+        task {
+            let pending = submitted
+            try
+                do! pending
+                do! this.Adaptor.ConfirmSubmittedEntries()
+                this.RethrowJournalFailure "confirming events"
+            finally
+                if obj.ReferenceEquals(pending, submitted) then
+                    submitted <- Task.CompletedTask
+        }
 
     /// <summary>The resolved custom storage, or a diagnostic explaining why snapshots are unavailable.</summary>
     member private _.CustomStorage =
@@ -498,6 +567,7 @@ type internal FunctionalJournalHost
             do! this.Adaptor.PostOnActivate()
             do! this.Adaptor.Synchronize()
             this.RethrowJournalFailure "replaying the journal"
+            replayComplete <- true
         }
         :> Task
 
@@ -551,7 +621,9 @@ type internal FunctionalJournalHost
                 view.SchemaVersion <- blueprint.StateSchemaVersion
             with cause ->
                 // Orleans swallows this; remember it so the runtime can fail the turn.
-                if isNull foldFailure then
+                if not (obj.ReferenceEquals(view, this.Adaptor.ConfirmedView)) then
+                    invalidTentative <- Some(view, cause)
+                elif isNull foldFailure then
                     foldFailure <- cause
 
                 reraise ()
@@ -560,13 +632,16 @@ type internal FunctionalJournalHost
         member this.OnViewChanged(tentative: bool, confirmed: bool) =
             // A permanent-storage fallback exists only to release Orleans' retry loop. Never
             // expose its synthetic state through callbacks.
-            let storageIsHealthy = isNull (Volatile.Read(&terminalStorageFailure))
+            let storageIsHealthy = isNull (Volatile.Read(&terminalStorageFailure)) && isNull foldFailure
 
-            if storageIsHealthy && tentative then
+            // On a conflicting read the pending conditional suffix has not yet been
+            // removed. Its actual replacement is announced after Orleans drops it.
+            if storageIsHealthy && tentative && blueprint.OnTentativeStateChanged.IsSome
+               && not (confirmed && not (Seq.isEmpty this.Adaptor.UnconfirmedSuffix)) then
                 this.InvokeStateChanged
                     "onTentativeStateChanged"
                     blueprint.OnTentativeStateChanged
-                    (this.ValueOf this.Adaptor.TentativeView)
+                    ((this :> IFunctionalJournalAccess).Tentative)
 
             if storageIsHealthy && confirmed then
                 this.InvokeStateChanged
@@ -758,8 +833,13 @@ type internal FunctionalJournalHost
 
         /// <inheritdoc/>
         member this.Tentative =
+            let view = this.Adaptor.TentativeView
             this.RethrowJournalFailure "reading the tentative state"
-            this.ValueOf this.Adaptor.TentativeView
+            match invalidTentative with
+            | Some(failed, cause) when obj.ReferenceEquals(view, failed) -> raise cause
+            | _ ->
+                invalidTentative <- None
+                this.ValueOf view
 
         /// <inheritdoc/>
         member this.ConfirmedVersion = this.Adaptor.ConfirmedVersion
@@ -781,14 +861,11 @@ type internal FunctionalJournalHost
             match events with
             | [] -> ()
             | _ ->
-                this.EnsureFoldable events
-
-                let entries =
-                    events
-                    |> List.map (fun event -> this.Entry(event, false))
-
-                this.Adaptor.SubmitRange entries
-                this.RethrowFoldFailure "submitting events"
+                let write = this.Append(events, false, false, false) :> Task
+                if write.IsCompleted then write.GetAwaiter().GetResult()
+                submitted <-
+                    if submitted.IsCompletedSuccessfully then write
+                    else Task.WhenAll(submitted, write)
 
         /// <inheritdoc/>
         member this.RaiseAndConfirm(events: obj list, forceSnapshot: bool) : Task =
@@ -799,35 +876,20 @@ type internal FunctionalJournalHost
 
             match events, forceSnapshot with
             | [], false ->
-                // A handler that raised nothing performs no storage write at all. That is what
-                // makes a query-shaped operation on a journaled grain as cheap as one on an
-                // ordinary grain.
+                // Explicit raises have their own confirmEvents contract. Confirming here
+                // would also wait for another interleaved handler's pending submission.
                 Task.CompletedTask
             | [], true ->
                 task {
+                    use _admission = this.AdmitWrite()
                     // Include any events the callback submitted explicitly through raiseEvent(s)
                     // before materializing the callback-owned snapshot.
-                    do! this.Adaptor.ConfirmSubmittedEntries()
-                    this.RethrowJournalFailure "confirming events before a manual snapshot"
+                    do! this.ConfirmSubmitted()
                     do! this.WriteSnapshotAsync()
                 }
                 :> Task
             | _, _ ->
-                this.EnsureFoldable events
-
-                task {
-                    let entries =
-                        events
-                        |> List.mapi (fun index event ->
-                            this.Entry(event, forceSnapshot && index = events.Length - 1))
-
-                    // SubmitRange appends the whole batch atomically: one storage write, and a
-                    // later replay can never observe half of a handler's events.
-                    this.Adaptor.SubmitRange entries
-                    do! this.Adaptor.ConfirmSubmittedEntries()
-                    this.RethrowJournalFailure "appending events"
-                }
-                :> Task
+                this.Append(events, forceSnapshot, false, true) :> Task
 
         /// <inheritdoc/>
         member _.RequestSnapshot() =
@@ -839,30 +901,15 @@ type internal FunctionalJournalHost
         member this.RaiseConditional(events: obj list) : Task<bool> =
             match events with
             | [] -> Task.FromResult true
-            | _ ->
-                this.EnsureFoldable events
-
-                task {
-                    let entries =
-                        events
-                        |> List.map (fun event -> this.Entry(event, false))
-
-                    let! accepted = this.Adaptor.TryAppendRange entries
-                    this.RethrowJournalFailure "appending events conditionally"
-                    return accepted
-                }
+            | _ -> this.Append(events, false, true, false)
 
         /// <inheritdoc/>
-        member this.Confirm() : Task =
-            task {
-                do! this.Adaptor.ConfirmSubmittedEntries()
-                this.RethrowJournalFailure "confirming events"
-            }
-            :> Task
+        member this.Confirm() : Task = this.ConfirmSubmitted()
 
         /// <inheritdoc/>
         member this.Refresh() : Task =
             task {
+                do! this.ConfirmSubmitted()
                 do! this.Adaptor.Synchronize()
                 this.RethrowJournalFailure "refreshing the journal"
             }
@@ -892,8 +939,30 @@ type internal FunctionalJournalHost
         /// <inheritdoc/>
         member this.Clear(cancellationToken: CancellationToken) : Task =
             task {
-                do! this.Adaptor.ClearLogAsync cancellationToken
-                this.RethrowJournalFailure "clearing the journal"
+                if clearing then
+                    fail JournalStage "The journal is already being cleared."
+                cancellationToken.ThrowIfCancellationRequested()
+                clearing <- true
+                try
+                    // The worker can be idle between a CAS rejection and our retry.
+                    // Drain the entire logical append: ClearLogAsync silently drops
+                    // any pending conditional promises it finds.
+                    if appendsInFlight > 0 then
+                        let signal = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+                        drained <- Some signal
+                        do! signal.Task.WaitAsync cancellationToken
+                    do! this.ConfirmSubmitted()
+                    try
+                        do! this.Adaptor.ClearLogAsync cancellationToken
+                    with :? OperationCanceledException as cancelled ->
+                        // Orleans cancels the wait, not necessarily the storage operation.
+                        // Keep the gate closed until its worker has finished the reset.
+                        do! this.Adaptor.Synchronize()
+                        return! Task.FromException<unit>(cancelled)
+                    this.RethrowJournalFailure "clearing the journal"
+                finally
+                    drained <- None
+                    clearing <- false
             }
             :> Task
 

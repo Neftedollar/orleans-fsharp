@@ -585,9 +585,9 @@ type FunctionalGrainContext<'Actor, 'Key> internal (key: 'Key, core: FunctionalC
     /// <c>JournaledGrain.Version</c> reports.
     /// </summary>
     /// <remarks>
-    /// It is the version of the state the handler was handed, because the runtime confirms a
-    /// turn's events after the handler returns: a handler that raises three events still observes
-    /// the version it started from. Available only on a <c>journaledGrainFor</c> definition.
+    /// This is a live read. Returned events are not submitted until the handler returns, but
+    /// explicit confirmations, refreshes and interleaved turns can advance the version earlier.
+    /// Available only on a <c>journaledGrainFor</c> definition.
     /// </remarks>
     /// <exception cref="System.InvalidOperationException">
     /// Thrown when this definition was not built with 'journaledGrainFor'.
@@ -683,23 +683,18 @@ type FunctionalGrainContext<'Actor, 'Key> internal (key: 'Key, core: FunctionalC
         (journalFor "getJournalStats").GetStats()
 
     /// <summary>
-    /// Append events at the journal's current confirmed position <b>only</b>, and report whether
+    /// Append events at the journal's current tentative position <b>only</b>, and report whether
     /// they were accepted. <c>false</c> means the position moved first and nothing was appended.
     /// </summary>
     /// <remarks>
     /// <para>
     /// This is Orleans' <c>TryAppendRange</c> — <c>JournaledGrain.RaiseConditionalEvents</c> —
-    /// and it is the only way a handler can make an append conditional on the state it read. The
-    /// events returned by the handler are appended unconditionally instead, which is what makes
-    /// the ordinary path a single round trip.
+    /// and it binds the batch to the position at submission, including pending local entries.
+    /// It does not compare against a version captured when the handler started.
     /// </para>
     /// <para>
-    /// <b>It can only ever answer <c>false</c> when something else can write this grain's journal
-    /// between the read and the append.</b> With a non-reentrant definition on a single cluster
-    /// nothing can: the activation is the sole writer and Orleans does not interleave its turns,
-    /// so a conditional append always succeeds. It becomes meaningful for a <c>reentrant</c> or
-    /// <c>mayInterleave</c> contract, where a second turn of the same activation can append
-    /// between this handler's read and its append.
+    /// If a competing write changes that position the caller gets <c>false</c>. By contrast,
+    /// the runtime revalidates and retries a handler's returned batch against the new prefix.
     /// </para>
     /// </remarks>
     /// <param name="events">The events to append conditionally.</param>
@@ -711,7 +706,7 @@ type FunctionalGrainContext<'Actor, 'Key> internal (key: 'Key, core: FunctionalC
         let journal = requireJournalEvent "raiseConditional" typeof<'Event>
         journal.RaiseConditional(events |> List.map box)
 
-    /// <summary>Conditionally append one event at the current confirmed position.</summary>
+    /// <summary>Conditionally append one event at the current tentative position.</summary>
     member _.raiseConditionalEvent<'Event>(event: 'Event) : Task<bool> =
         let journal = requireJournalEvent "raiseConditionalEvent" typeof<'Event>
         journal.RaiseConditional [ box event ]
