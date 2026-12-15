@@ -3,8 +3,8 @@
 Canonical: https://neftedollar.com/orleans-fsharp/
 Repository: https://github.com/Neftedollar/orleans-fsharp
 License: MIT
-Release documented: Orleans.FSharp 5.0.2
-Documentation channel: Orleans.FSharp 5.0 stable
+Release documented: Orleans.FSharp 5.1.0
+Documentation channel: Orleans.FSharp 5.1 stable
 
 ## Author
 

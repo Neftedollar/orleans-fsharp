@@ -1,6 +1,6 @@
 # API Reference
 
-> This reference describes Orleans.FSharp 5.0.2 (release date: 2 November 2026). See
+> This reference describes Orleans.FSharp 5.1.0 (release date: 15 December 2026). See
 > [Release and Production Status](release-status.md) for verified production boundaries.
 
 **Quick reference for the public modules, types, and functions in Orleans.FSharp.**
@@ -624,6 +624,15 @@ grain calls.
 | `StreamHandlers<'T>` | Immutable item/error/completion callback set; item callbacks may receive a sequence token |
 | `StreamBatchItem<'T>` | One batch item and its optional provider sequence token |
 | `StreamBatchHandlers<'T>` | Immutable batch/error/completion callback set |
+| `StreamStartPosition` | `Latest` or `EarliestAvailable` for initial delivery on Orleans 10.4+ |
+| `StreamSubscriptionOptions` | immutable `StartPosition` / `SequenceToken` options; a concrete token wins |
+
+The options APIs are available since **5.1.0**. `StreamSubscriptionOptions.defaults`
+preserves the provider default. `withStartPosition : StreamStartPosition -> StreamSubscriptionOptions -> StreamSubscriptionOptions`
+sets an explicit position; `withToken : StreamSequenceToken -> StreamSubscriptionOptions -> StreamSubscriptionOptions`
+supplies a concrete checkpoint without clearing the position. Explicit positions without a token
+require Orleans 10.4+; older runtimes fail with `NotSupportedException`. See
+[start-position semantics](streaming.md#native-orleans-104-subscription-start-positions).
 
 #### `Stream`
 
@@ -639,8 +648,13 @@ grain calls.
 | `subscribeHandlers<'T>` | `StreamRef<'T> -> StreamHandlers<'T> -> Task<StreamSubscription<'T>>` | Subscribe with item/error/completion callbacks |
 | `subscribeFiltered<'T>` | `StreamRef<'T> -> string -> StreamHandlers<'T> -> Task<StreamSubscription<'T>>` | Pass filter data to the provider's `IStreamFilter` |
 | `subscribeBatch<'T>` | `StreamRef<'T> -> StreamBatchHandlers<'T> -> Task<StreamSubscription<'T>>` | Subscribe through `IAsyncBatchObserver<'T>` |
+| `subscribeWithOptions<'T>` | `StreamRef<'T> -> StreamSubscriptionOptions -> StreamHandlers<'T> -> Task<StreamSubscription<'T>>` | item subscription with start controls |
+| `subscribeFilteredWithOptions<'T>` | `StreamRef<'T> -> StreamSubscriptionOptions -> string -> StreamHandlers<'T> -> Task<StreamSubscription<'T>>` | start controls and native filter data |
+| `subscribeBatchWithOptions<'T>` | `StreamRef<'T> -> StreamSubscriptionOptions -> StreamBatchHandlers<'T> -> Task<StreamSubscription<'T>>` | native batch subscription with start controls |
 | `asTaskSeq<'T>` | `StreamRef<'T> -> TaskSeq<'T>` | Pull-based consumption; first pull subscribes, cancellation/early disposal unsubscribes; 5.0 lifetime behavior |
 | `asTaskSeqWithToken<'T>` | `StreamRef<'T> -> TaskSeq<'T * StreamSequenceToken option>` | Pull-based consumption which preserves each item cursor for durable checkpointing |
+| `asTaskSeqWithOptions<'T>` | `StreamRef<'T> -> StreamSubscriptionOptions -> TaskSeq<'T>` | lazy pull subscription with start controls |
+| `asTaskSeqWithTokenAndOptions<'T>` | `StreamRef<'T> -> StreamSubscriptionOptions -> TaskSeq<'T * StreamSequenceToken option>` | lazy pull subscription with start controls and per-item checkpoints |
 | `subscribeFrom<'T>` | `StreamRef<'T> -> StreamSequenceToken -> ('T -> Task<unit>) -> Task<StreamSubscription<'T>>` | Subscribe from token (rewind is inclusive of that event) |
 | `subscribeFromWithToken<'T>` | `StreamRef<'T> -> StreamSequenceToken -> ('T -> StreamSequenceToken option -> Task<unit>) -> Task<StreamSubscription<'T>>` | Rewind and keep checkpointing |
 | `subscribeFromHandlers<'T>` | `StreamRef<'T> -> StreamSequenceToken -> StreamHandlers<'T> -> Task<StreamSubscription<'T>>` | Rewind with item/error/completion callbacks |
@@ -688,6 +702,10 @@ A functional definition consumes a stream declaratively with `onStream` instead;
 | `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider |
 | `addAzureQueueStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Azure Queue provider |
 | `addRedisStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Redis Streams provider (**experimental**: needs a prerelease `Microsoft.Orleans.Streaming.Redis`) |
+| `withInitialSubscriptionStartPosition` | `string -> StreamStartPosition -> ISiloBuilder -> ISiloBuilder` | named-provider default, Orleans 10.4+; does not register a provider or rewind an existing subscription |
+
+In `siloConfig`, use `streamInitialSubscriptionStartPosition "Provider" StreamStartPosition.EarliestAvailable`
+for the same setting. See [silo configuration](silo-configuration.md#initial-subscription-position-orleans-104).
 
 ---
 
@@ -873,7 +891,7 @@ the public `AllowAsync` suppression attribute; installing it alone does not run 
 [Analyzers guide](analyzers.md).
 
 ```bash
-dotnet add package Orleans.FSharp.Analyzers --version 5.0.2
+dotnet add package Orleans.FSharp.Analyzers --version 5.1.0
 ```
 
 ### Diagnostics

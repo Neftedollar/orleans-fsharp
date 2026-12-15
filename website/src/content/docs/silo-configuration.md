@@ -235,6 +235,38 @@ siloConfig {
 
 A `PubSubStore` memory storage is automatically added if not already configured.
 
+### Initial subscription position (Orleans 10.4+)
+
+**New in Orleans.FSharp 5.1.0.** Set a default for one named persistent stream provider:
+
+```fsharp
+open Orleans.FSharp.Runtime
+open Orleans.FSharp.Streaming
+
+let config = siloConfig {
+    addMemoryStreams "StreamProvider"
+    streamInitialSubscriptionStartPosition "StreamProvider" StreamStartPosition.EarliestAvailable
+}
+```
+
+Or compose with an existing native `ISiloBuilder`:
+
+```fsharp
+open Orleans.FSharp.StreamProviders
+
+let configureStartPosition siloBuilder =
+    siloBuilder
+    |> StreamProviders.withInitialSubscriptionStartPosition
+        "StreamProvider" StreamStartPosition.EarliestAvailable
+```
+
+This only configures the named provider; register the provider separately. Apply the same default
+on all pulling-agent silos. A concrete checkpoint or explicit subscription position overrides it;
+it does not rewind an existing subscription. `EarliestAvailable` replays retained local queue-cache
+items, not all durable history, and requires a rewindable provider with a supporting cache.
+Applying this setting on Orleans below 10.4 raises `NotSupportedException`.
+See [start-position examples and upgrade order](/orleans-fsharp/streaming/#native-orleans-104-subscription-start-positions).
+
 ### Persistent streams
 
 For durable streams backed by queues (Event Hubs, Redis, etc.):

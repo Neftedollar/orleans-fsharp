@@ -11,6 +11,7 @@
 - How terminal error/completion callbacks follow the selected Orleans provider
 - How to use broadcast channels for fan-out
 - How to rewind and resume stream consumption
+- How to select live delivery or retained-cache replay with Orleans 10.4+
 - Implicit stream and broadcast subscriptions (`onStream` / `onBroadcast`)
 
 ## Overview
@@ -145,10 +146,14 @@ let consume stream =
 ```
 
 Internally, `asTaskSeq` uses a bounded `Channel` with capacity 1000 and
-`BoundedChannelFullMode.Wait` for backpressure when the consumer falls behind. In 5.0.0, the first
-pull creates and awaits the Orleans subscription; cancellation, normal
-completion, and early enumerator disposal unsubscribe it. A subscription failure therefore
-surfaces to the consumer instead of leaving a sequence waiting forever.
+`BoundedChannelFullMode.Wait` for backpressure when the consumer falls behind. The first
+pull creates and awaits the Orleans subscription. Disposing the enumerator unsubscribes it,
+including normal completion, cancellation during delivery, and an early exit from a disposing
+consumer loop. A subscription failure surfaces to the consumer instead of leaving a sequence
+waiting forever. Starting with 5.1.0, a token cancelled before the first pull prevents subscription.
+Orleans has no cancellable subscribe operation: cancellation alone does not
+interrupt a still-pending initial `SubscribeAsync`. Explicit disposal starts cleanup, and any
+handle returned later is unsubscribed when it arrives.
 
 When a pull-based consumer also owns a durable checkpoint, keep the provider cursor beside each
 item instead of dropping it:
@@ -275,20 +280,113 @@ last item of an arbitrary stream.
 
 ## Native Orleans 10.4 subscription start positions
 
-Orleans 10.4 adds start-position APIs and a provider-wide default setting,
-`StreamPullingAgentOptions.InitialSubscriptionStartPosition`. `Latest` selects new arrivals and
-remains the default. `EarliestAvailable` begins at the oldest retained message for that stream in
-the pulling-agent queue cache, not the durable provider's entire history. If the cache has no
-message for the stream, it waits for new arrivals.
+> **New in Orleans.FSharp 5.1.0.** Explicit positions and provider defaults require Orleans
+> **10.4+** at runtime (tested against 10.4.2). The package minimum remains 10.1.0.
 
-`EarliestAvailable` requires a rewindable provider whose queue cache supports earliest-position
-lookup. An unsupported custom cache rejects `EarliestAvailable` instead of
-silently falling back to `Latest`.
+`StreamStartPosition.Latest` selects new arrivals after subscription establishment.
+`StreamStartPosition.EarliestAvailable` starts **inclusively** at the oldest matching message
+still retained in the pulling agent's local queue cache. If that cache has no message for your
+stream, it waits for the first new arrival. It does not retrieve the provider's entire durable
+history or reset its receiver checkpoint.
 
-The selection order is: explicit sequence token > explicit position > provider default > `Latest`.
-Orleans.FSharp 5.0.2 does not add dedicated F# wrappers for these controls. Use native APIs only
-when targeting a supporting Orleans version, and upgrade pulling-agent silos before enabling
-them. See [Orleans PR #10936](https://github.com/dotnet/orleans/pull/10936) and
+### Choose the initial position
+
+Use immutable options with the same `stream` and `handlers` from [Subscribing](#subscribing-push-based):
+
+```fsharp
+let replayAvailable =
+    StreamSubscriptionOptions.defaults
+    |> StreamSubscriptionOptions.withStartPosition StreamStartPosition.EarliestAvailable
+
+let! subscription = Stream.subscribeWithOptions stream replayAvailable handlers
+```
+
+Choose `StreamStartPosition.Latest` instead to request live delivery explicitly.
+`StreamSubscriptionOptions.defaults` means **use the provider default**, not **force Latest**.
+That distinction matters when the provider default is `EarliestAvailable`.
+
+The same options work for each consumption style below. These are alternatives, not subscriptions
+to create together; use the `batchHandlers` defined in [Subscribing](#subscribing-push-based):
+
+```fsharp
+let subscribeBatches stream batchHandlers =
+    Stream.subscribeBatchWithOptions stream replayAvailable batchHandlers
+
+// Requires the provider's IStreamFilter, just like subscribeFiltered.
+let subscribeTenant stream handlers =
+    Stream.subscribeFilteredWithOptions stream replayAvailable "tenant:42" handlers
+
+let readAvailable stream = Stream.asTaskSeqWithOptions stream replayAvailable
+
+let readAvailableWithCheckpoints stream =
+    Stream.asTaskSeqWithTokenAndOptions stream replayAvailable
+```
+
+TaskSeq subscriptions remain lazy: first enumeration subscribes, and enumerator disposal
+unsubscribes. As with `asTaskSeq`, cancellation does not interrupt a still-pending initial
+subscription; disposal arranges cleanup if its handle arrives later. Keep the per-item token
+if you need a durable checkpoint; save it only after successful processing.
+
+### Prefer a saved checkpoint when you have one
+
+Selection order is **concrete sequence token → explicit position → provider default → Latest**.
+For example, use a checkpoint on restart and retained-cache replay on first use:
+
+```fsharp
+let startOptions savedCheckpoint =
+    match savedCheckpoint with
+    | Some token -> replayAvailable |> StreamSubscriptionOptions.withToken token
+    | None -> replayAvailable
+
+let subscribeFromCheckpoint stream savedCheckpoint handlers =
+    Stream.subscribeWithOptions stream (startOptions savedCheckpoint) handlers
+```
+
+Adding a position never removes a previously supplied checkpoint. A token still uses native
+token-based delivery, including its inclusive boundary and the provider's retention limits;
+make processing idempotent. A missing/expired token does not silently fall back to a position.
+These options select a **new subscription's** start. Existing subscriptions still use the
+`resume` / `resumeFrom` APIs above.
+
+### Set a provider default
+
+Configure the same named default on **every silo hosting that provider's pulling agents**:
+
+```fsharp
+open Orleans.FSharp.Runtime
+open Orleans.FSharp.Streaming
+
+let config = siloConfig {
+    useLocalhostClustering
+    addMemoryStreams "StreamProvider"
+    streamInitialSubscriptionStartPosition "StreamProvider" StreamStartPosition.EarliestAvailable
+}
+```
+
+This configures Orleans' named `StreamPullingAgentOptions.InitialSubscriptionStartPosition`.
+It neither registers a provider nor rewinds subscriptions which already have delivery progress.
+It also controls initial implicit `onStream` attachments without a checkpoint. An explicit
+position or concrete token overrides it. For native `ISiloBuilder` composition, use
+`StreamProviders.withInitialSubscriptionStartPosition`; see [silo configuration](silo-configuration.md#initial-subscription-position-orleans-104).
+
+### Compatibility and failure behavior
+
+- Upgrade the silos hosting pulling agents **before** enabling these controls on clients.
+  Detecting the API on a client is not proof that every silo in a mixed-version cluster supports it.
+- On Orleans below 10.4, either explicit position without a checkpoint raises
+  `NotSupportedException`, as does applying a provider default. There is no silent live-delivery
+  fallback. Options containing a concrete token still use the existing token-based API.
+- `EarliestAvailable` requires a rewindable provider **and** a supporting queue cache.
+  Azure Queue streams are not rewindable; a custom provider/cache may also reject the request.
+  Implicit and stateless-worker consumers cannot use explicit `EarliestAvailable` subscriptions;
+  use the supported provider-managed attachment behavior instead.
+- Provider validation can fail asynchronously **after** subscription registration. Handle
+  `StreamHandlers.withError` / `StreamBatchHandlers.withError`; TaskSeq surfaces errors during
+  enumeration. A successful `SubscribeAsync` alone does not prove replay support. F# preserves
+  native error/fault behavior; it does not implement its own replay or retry policy.
+
+See the [upstream contract](https://github.com/dotnet/orleans/blob/v10.4.2/src/Orleans.Streaming/Core/StreamSubscriptionStartPosition.cs),
+[Orleans PR #10936](https://github.com/dotnet/orleans/pull/10936), and
 [compatibility notes](compatibility.md#useful-additions-separate-from-this-compatibility-update).
 
 ## Listing Subscriptions

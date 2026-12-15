@@ -37,9 +37,9 @@ The returned value has the exact API-record type.
 
 ## Which Orleans versions are supported?
 
-The package range starts at Orleans 10.1.0. The published 5.0.1 release was tested through
-10.3.1; 5.0.2 moves the newest compatibility target to 10.4.2 without raising
-the minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
+Orleans.FSharp 5.1.0 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
+positions and provider defaults require Orleans 10.4+ without raising the package
+minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
 [Orleans Compatibility](compatibility.md) for release-specific notes and verification boundaries.
 
 ## Does event sourcing support snapshots?
@@ -61,13 +61,15 @@ release when rollback must remain possible.
 ## What stream-provider surface is covered?
 
 Item and batch publish/subscribe, sequence-token resume, error/completion callbacks, durable
-reattachment, and Orleans `IStreamFilter` data are exposed. Producer completion/error remains
+reattachment, and Orleans `IStreamFilter` data are exposed. On Orleans 10.4+ you can also
+[choose live delivery or retained-cache replay](streaming.md#native-orleans-104-subscription-start-positions).
+Producer completion/error remains
 provider-dependent; Orleans 10.3.1's persistent producer reports those operations as not
 implemented, and the wrapper preserves that behavior.
 
 ## Are DurableGrain, Microsoft.Orleans.Journaling, and Durable Jobs included?
 
-Not in the Orleans.FSharp 5.0.2 release. They are intentionally deferred; the journaled
+Not in the Orleans.FSharp 5.1.0 release. They are intentionally deferred; the journaled
 functional grain is built over Orleans log-consistency providers. Experimental journaling support
 can be isolated in a future opt-in subpackage instead of making the stable package depend on it.
 
@@ -84,7 +86,7 @@ The Dashboard activation table displays the functional manifest type, for exampl
 ## How do I start a project?
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.0.2
+dotnet new install Orleans.FSharp.Templates@5.1.0
 dotnet new orleans-fsharp -n MyApp
 ```
 
