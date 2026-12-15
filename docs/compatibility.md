@@ -2,9 +2,12 @@
 
 **Supported version policy, verified runtimes, and relevant changes in new Orleans releases.**
 
-This page describes Orleans.FSharp 5.0.2 (2 November 2026): compatibility verified from Orleans
-10.1.0 through 10.4.2, with no new runtime features, public F# API changes, or wire-format changes.
+Orleans.FSharp 5.1.0 (15 December 2026) supports Orleans 10.1.0 through 10.4.2.
+The new stream start controls are optional. They do not change the functional grain wire format.
 See [Release and Production Status](release-status.md).
+
+**New in 5.1.0:** explicit stream start positions and named provider defaults require Orleans
+10.4+. Existing subscriptions and concrete checkpoints continue to work on 10.1.0.
 
 ## Version policy
 
@@ -18,10 +21,11 @@ current event-sourcing surface uses `JournaledGrain.ClearLogAsync`, which is abs
 | 10.0.x | Not supported | Missing an API required by the current Orleans.FSharp assemblies |
 | 10.1.0 | Supported floor | The version used to compile packages and one end of the CI matrix |
 | 10.3.1 | Previous compatibility target | Covered by the 5.0.1 release checks |
-| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.0.2 |
+| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.1.0 |
 
-The package floor should move only when Orleans.FSharp starts using a newer Orleans API. A new
-Orleans release alone is not a reason to force every consumer to upgrade.
+The package floor moves when the assemblies require a newer Orleans API for normal operation.
+Optional newer-runtime features may instead use a capability check and a clear unsupported-runtime
+error. A new Orleans release alone is not a reason to force every consumer to upgrade.
 
 ## What changed in Orleans 10.4
 
@@ -44,8 +48,8 @@ to functional grains:
   consumers must not depend on exclusive resumption. This corrects start-token handling in
   Orleans 10.4.0's [PR #10936](https://github.com/dotnet/orleans/pull/10936), not a new F# delivery
   defect. See [checkpoint replay](streaming.md#resuming-subscriptions-after-reactivation).
-- The Dashboard example needs OpenTelemetry.Api 1.18.0 with Dashboard 10.4.2. The central build
-  dependency is updated without raising the Orleans package floor.
+- Dashboard 10.4.2 requires OpenTelemetry.Api 1.18.0 or later. The current example uses
+  1.20.1 on both Orleans 10.1.0 and 10.4.2 without raising the Orleans package minimum.
 - RPC parameter `[Id]` values are now honored and `CancellationToken` no longer consumes a
   serialized parameter ordinal. Audit application-owned C# grain interfaces before a rolling
   upgrade, particularly tokens placed before other arguments. Our fixed transport places its
@@ -62,24 +66,22 @@ to functional grains:
 
 | Addition | How it fits Orleans.FSharp |
 |---|---|
-| Explicit stream subscription start: `Latest` / `EarliestAvailable` | A useful next F# helper, not added in 5.0.2. `EarliestAvailable` means the oldest retained **local queue-cache** item, not all provider history. Native 10.4 APIs are usable when the application targets that version; upgrade pulling-agent silos before enabling the feature. |
+| Explicit stream subscription start: `Latest` / `EarliestAvailable` | **Available in 5.1.0:** `StreamSubscriptionOptions`, item/filter/batch/TaskSeq helpers, and named-provider defaults. Requires Orleans 10.4+ for explicit positions; retains the 10.1 package floor. Upgrade pulling-agent silos first. |
 | Cancellation-aware framework operations | Evaluate helpers individually. Public stream subscribe/resume/unsubscribe still have no cancellation-token overload; cancelling only the wait can leak a subscription created later. Existing functional-call cancellation is separate. |
 | Management `DeactivateGrain` | Usable through the native management grain on 10.4.1+; a dedicated F# convenience wrapper is optional. |
 | New provider/cache configuration | Configure through native Orleans hosting APIs; no replacement F# configuration layer is required. |
 | `Microsoft.Orleans.Journaling` / Durable Jobs | Still prerelease (`10.4.2-alpha.1`), deliberately deferred. They are not the log-consistency model wrapped by `journaledGrainFor`. |
-
-Adding first-class start-position helpers while retaining the 10.1 floor needs an explicit
-unsupported-runtime error and tests for provider defaults, retained/empty caches, batch delivery,
-and subscription cleanup. Falling back silently to ordinary live delivery would hide a semantic
-change. The [upstream enum contract](https://github.com/dotnet/orleans/blob/v10.4.2/src/Orleans.Streaming/Core/StreamSubscriptionStartPosition.cs)
-defines the cache boundary.
 
 Orleans 10.4 adds native start-position APIs and the provider setting
 `StreamPullingAgentOptions.InitialSubscriptionStartPosition`. `Latest` remains the default for
 new arrivals. `EarliestAvailable` starts inclusively at the oldest retained message for the stream
 in the pulling-agent queue cache, not the durable provider's full history; an empty cache waits
 for new messages. Selection precedence is: explicit sequence token, explicit position, provider
-default, then `Latest`. These are upstream APIs, not new F# wrappers in 5.0.2. See
+default, then `Latest`. The F# helpers preserve this precedence, including explicit
+`Latest` overriding an `EarliestAvailable` provider default. With an older runtime, explicit
+positions without a checkpoint and applying provider defaults fail with `NotSupportedException`;
+ordinary subscriptions and concrete checkpoints retain their existing behavior. See the
+[F# examples and limitations](streaming.md#native-orleans-104-subscription-start-positions) and
 [Orleans PR #10936](https://github.com/dotnet/orleans/pull/10936).
 
 ## What changed in Orleans 10.3

@@ -15,6 +15,7 @@
     <Compile Include="GrainRef.fs" />
     <Compile Include="GrainBuilder.fs" />
     <Compile Include="Timers.fs" />
+    <Compile Include="StreamSubscriptionOptions.fs" />
     <Compile Include="Streaming.fs" />
     <Compile Include="BroadcastChannel.fs" />
     <Compile Include="Versioning.fs" />

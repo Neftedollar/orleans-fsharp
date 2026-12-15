@@ -200,6 +200,7 @@ module internal StreamTaskSeqCleanup =
 [<Sealed>]
 type private StreamTaskSeqEnumerator<'T, 'Item>
     (stream: StreamRef<'T>,
+     options: StreamSubscriptionOptions,
      cancellationToken: CancellationToken,
      project: 'T -> StreamSequenceToken option -> 'Item) =
     let channelOptions =
@@ -208,12 +209,16 @@ type private StreamTaskSeqEnumerator<'T, 'Item>
     let channel = Channel.CreateBounded<'Item>(channelOptions)
     let lifetime = CancellationTokenSource.CreateLinkedTokenSource cancellationToken
     let lifetimeToken = lifetime.Token
-    let mutable subscriptionTask: Task<StreamSubscriptionHandle<'T>> = null
+    // Claim the subscription before entering provider code. Even a reentrant DisposeAsync
+    // can then arrange cleanup of the handle which SubscribeAsync has yet to return.
+    let subscription = TaskCompletionSource<StreamSubscriptionHandle<'T>>(TaskCreationOptions.RunContinuationsAsynchronously)
+    let idle, started, disposed = 0, 1, 2
+    let mutable state = idle
     let mutable current = Unchecked.defaultof<'Item>
-    let mutable disposed = 0
 
-    let ensureSubscribed () =
-        if isNull subscriptionTask then
+    let subscribe () =
+        task {
+            lifetimeToken.ThrowIfCancellationRequested()
             let asyncStream = stream.Provider.GetStream<'T>(stream.StreamId)
 
             let onNext =
@@ -237,16 +242,29 @@ type private StreamTaskSeqEnumerator<'T, 'Item>
                     channel.Writer.TryComplete() |> ignore
                     Task.CompletedTask)
 
-            subscriptionTask <- asyncStream.SubscribeAsync(onNext, onError, onCompleted)
+            let observer =
+                { new IAsyncObserver<'T> with
+                    member _.OnNextAsync(item, token) = onNext.Invoke(item, token)
+                    member _.OnErrorAsync(error) = onError.Invoke(error)
+                    member _.OnCompletedAsync() = onCompleted.Invoke() }
 
-        subscriptionTask
+            return! StreamSubscriptionInterop.subscribe options asyncStream observer null
+        }
 
     let moveNext () =
         task {
-            if Volatile.Read(&disposed) <> 0 then
+            let previous = Interlocked.CompareExchange(&state, started, idle)
+            if previous = disposed then
                 return false
             else
-                let! _ = ensureSubscribed ()
+                if previous = idle then
+                    let pending = subscribe ()
+                    // Forward the complete outcome, including the provider's original cancellation
+                    // exception, to both disposal and the first pull. Observe errors just below.
+                    do! (pending :> Task).ConfigureAwait(
+                        ConfigureAwaitOptions.ContinueOnCapturedContext ||| ConfigureAwaitOptions.SuppressThrowing)
+                    subscription.SetFromTask(pending)
+                let! _ = subscription.Task
                 let reader = channel.Reader
                 let mutable waiting = true
                 let mutable moved = false
@@ -269,11 +287,12 @@ type private StreamTaskSeqEnumerator<'T, 'Item>
 
     let dispose () =
         task {
-            if Interlocked.Exchange(&disposed, 1) = 0 then
+            let previous = Interlocked.Exchange(&state, disposed)
+            if previous <> disposed then
                 channel.Writer.TryComplete() |> ignore
+                let pending = if previous = started then subscription.Task else null
                 do!
-                    StreamTaskSeqCleanup.dispose lifetime subscriptionTask (fun subscription ->
-                        subscription.UnsubscribeAsync())
+                    StreamTaskSeqCleanup.dispose lifetime pending (fun handle -> handle.UnsubscribeAsync())
         }
 
     interface IAsyncEnumerator<'Item> with
@@ -283,10 +302,10 @@ type private StreamTaskSeqEnumerator<'T, 'Item>
 
 [<Sealed>]
 type private StreamTaskSeqEnumerable<'T, 'Item>
-    (stream: StreamRef<'T>, project: 'T -> StreamSequenceToken option -> 'Item) =
+    (stream: StreamRef<'T>, options: StreamSubscriptionOptions, project: 'T -> StreamSequenceToken option -> 'Item) =
     interface IAsyncEnumerable<'Item> with
         member _.GetAsyncEnumerator(cancellationToken) =
-            new StreamTaskSeqEnumerator<'T, 'Item>(stream, cancellationToken, project)
+            new StreamTaskSeqEnumerator<'T, 'Item>(stream, options, cancellationToken, project)
             :> IAsyncEnumerator<'Item>
 
 /// <summary>
@@ -453,6 +472,53 @@ module Stream =
         }
 
     /// <summary>
+    /// Subscribe with immutable start controls and next/error/completion callbacks. A checkpoint
+    /// overrides StartPosition; omitted controls preserve the named provider's default.
+    /// Explicit positions without a checkpoint require Orleans 10.4+.
+    /// </summary>
+    let subscribeWithOptions<'T>
+        (stream: StreamRef<'T>)
+        (options: StreamSubscriptionOptions)
+        (handlers: StreamHandlers<'T>)
+        : Task<StreamSubscription<'T>> =
+        task {
+            StreamSubscriptionOptions.validate options
+            let asyncStream = stream.Provider.GetStream<'T>(stream.StreamId)
+            let observer = FunctionalAsyncObserver handlers :> IAsyncObserver<'T>
+            let! handle = StreamSubscriptionInterop.subscribe options asyncStream observer null
+            return { Handle = handle }
+        }
+
+    /// <summary>Combine start controls with native server-side filtering and terminal callbacks.</summary>
+    let subscribeFilteredWithOptions<'T>
+        (stream: StreamRef<'T>)
+        (options: StreamSubscriptionOptions)
+        (filterData: string)
+        (handlers: StreamHandlers<'T>)
+        : Task<StreamSubscription<'T>> =
+        task {
+            StreamSubscriptionOptions.validate options
+            let asyncStream = stream.Provider.GetStream<'T>(stream.StreamId)
+            let observer = FunctionalAsyncObserver handlers :> IAsyncObserver<'T>
+            let! handle = StreamSubscriptionInterop.subscribe options asyncStream observer filterData
+            return { Handle = handle }
+        }
+
+    /// <summary>Subscribe to native batches with the same checkpoint/position/default precedence.</summary>
+    let subscribeBatchWithOptions<'T>
+        (stream: StreamRef<'T>)
+        (options: StreamSubscriptionOptions)
+        (handlers: StreamBatchHandlers<'T>)
+        : Task<StreamSubscription<'T>> =
+        task {
+            StreamSubscriptionOptions.validate options
+            let asyncStream = stream.Provider.GetStream<'T>(stream.StreamId)
+            let observer = FunctionalAsyncBatchObserver handlers :> IAsyncBatchObserver<'T>
+            let! handle = StreamSubscriptionInterop.subscribeBatch options asyncStream observer
+            return { Handle = handle }
+        }
+
+    /// <summary>
     /// Consumes a stream as a TaskSeq (pull-based).
     /// Uses a bounded Channel with capacity 1000 to bridge the push-based Orleans subscription
     /// to a pull-based TaskSeq. BoundedChannelFullMode.Wait provides backpressure when
@@ -464,7 +530,8 @@ module Stream =
     /// the channel is completed by the stream's OnCompleted callback. Disposing the enumerator
     /// unsubscribes the underlying Orleans subscription, including when consumption stops early.</returns>
     let asTaskSeq<'T> (stream: StreamRef<'T>) : TaskSeq<'T> =
-        new StreamTaskSeqEnumerable<'T, 'T>(stream, fun item _ -> item) :> IAsyncEnumerable<'T>
+        new StreamTaskSeqEnumerable<'T, 'T>(stream, StreamSubscriptionOptions.defaults, fun item _ -> item)
+        :> IAsyncEnumerable<'T>
 
     /// <summary>
     /// Consumes a stream as a pull-based TaskSeq while preserving every item's provider sequence
@@ -481,7 +548,26 @@ module Stream =
     let asTaskSeqWithToken<'T>
         (stream: StreamRef<'T>)
         : TaskSeq<'T * StreamSequenceToken option> =
-        new StreamTaskSeqEnumerable<'T, 'T * StreamSequenceToken option>(stream, fun item token -> item, token)
+        new StreamTaskSeqEnumerable<'T, 'T * StreamSequenceToken option>(stream, StreamSubscriptionOptions.defaults, fun item token -> item, token)
+        :> IAsyncEnumerable<'T * StreamSequenceToken option>
+
+    /// <summary>
+    /// Consume with immutable start controls. Subscription remains lazy; first enumeration
+    /// surfaces unsupported-runtime/provider errors, and disposal unsubscribes as usual.
+    /// Cancellation does not interrupt a pending native SubscribeAsync; explicit disposal
+    /// arranges cleanup when its handle eventually arrives.
+    /// </summary>
+    let asTaskSeqWithOptions<'T> (stream: StreamRef<'T>) (options: StreamSubscriptionOptions) : TaskSeq<'T> =
+        StreamSubscriptionOptions.validate options
+        new StreamTaskSeqEnumerable<'T, 'T>(stream, options, fun item _ -> item) :> IAsyncEnumerable<'T>
+
+    /// <summary>Consume with start controls while preserving every item's provider checkpoint.</summary>
+    let asTaskSeqWithTokenAndOptions<'T>
+        (stream: StreamRef<'T>)
+        (options: StreamSubscriptionOptions)
+        : TaskSeq<'T * StreamSequenceToken option> =
+        StreamSubscriptionOptions.validate options
+        new StreamTaskSeqEnumerable<'T, 'T * StreamSequenceToken option>(stream, options, fun item token -> item, token)
         :> IAsyncEnumerable<'T * StreamSequenceToken option>
 
     /// <summary>

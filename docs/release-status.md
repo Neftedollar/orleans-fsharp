@@ -1,25 +1,33 @@
 # Release and Production Status
 
-This page documents Orleans.FSharp 5.0.2 (release date: 2 November 2026), its verified
+This page documents Orleans.FSharp 5.1.0 (release date: 15 December 2026), its verified
 compatibility boundaries, and the status of earlier release lines. Package availability is
-listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.0.2).
+listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.0).
 
 ## Release channels
 
 | Channel | Status | Use it for |
 |---|---|---|
-| Orleans.FSharp `5.0.2` | Current release line | New applications and production evaluation |
-| Orleans.FSharp `5.0.1` | Previous stable release | Existing applications upgrading to 5.0.2 |
+| Orleans.FSharp `5.1.0` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.0.2` | Previous stable release | Applications on the 5.0 line |
+| Orleans.FSharp `5.0.1` | Superseded | First template with the startup correction |
 | Orleans.FSharp `5.0.0` | Superseded | Existing applications; its project template has the startup defect documented below |
 | Orleans.FSharp `4.1.0` | Superseded stable line | Existing applications preparing a 5.0 migration |
 | Legacy authoring models | Archived and unsupported | Migration reference for existing applications only |
 
-The current documentation describes 5.0.2. Use the `v5.0.2` tag for immutable release
+The current documentation describes 5.1.0. Use the `v5.1.0` tag for immutable release
 documentation. Applications remaining on 4.1 should use the documentation at the `v4.1.0`
 tag while planning their migration.
 
-The runtime APIs are unchanged from 5.0.0. Version 5.0.1 corrects the packaged project template and
-adds startup regression coverage to the release gate.
+### 5.1.0 stream start positions
+
+Version 5.1.0 adds [start-position options](streaming.md#native-orleans-104-subscription-start-positions)
+for item, filtered, batch, and TaskSeq subscriptions, plus named provider defaults.
+`Latest` requests live delivery. `EarliestAvailable` replays only what the pulling agent still
+has in its queue cache. A saved token takes precedence over both. Existing calls need no changes.
+
+Explicit positions and provider defaults require **Orleans 10.4+**. Upgrade pulling-agent silos
+before enabling them. The packages still target **10.1.0** and are tested through **10.4.2**.
 
 ### 5.0.2 compatibility update
 
@@ -38,7 +46,7 @@ The Legacy archive receives no new Legacy release line, features, compatibility 
 fixes. New applications should use `grainContract`, `grainFor`, `journaledGrainFor`, typed API
 records, and `FunctionalGrain.ref`.
 
-## Production boundaries in 5.0.2
+## Production boundaries in 5.1.0
 
 ### The 5.0.0 project template needs a one-line contract correction
 
@@ -63,7 +71,7 @@ runtime-returned `IAsyncEnumerable` with `TaskSeq.map` or
 repository's ordinary list/range producers do not reproduce this wrapping problem; that is not
 a guarantee about every third-party async source.
 
-As of **1 November 2026**, NuGet still publishes TaskSeq **1.1.1** and
+As of **15 December 2026**, NuGet still publishes TaskSeq **1.1.1** and
 [TaskSeq #452](https://github.com/fsprojects/FSharp.Control.TaskSeq/issues/452) remains open.
 The merged reproduction-test PR is not a library fix. The F# compiler fix for Debug resumable-code
 lowering was merged and [backported](https://github.com/dotnet/fsharp/pull/20692), but is not included
@@ -85,7 +93,7 @@ that subscription when enumeration ends, including early exit.
 
 ### Functional persistence payloads are bounded per codec
 
-Orleans.FSharp 5.0.2 defaults to **16 MiB** for one encoded functional state value, journal event, or
+Orleans.FSharp 5.1.0 defaults to **16 MiB** for one encoded functional state value, journal event, or
 snapshot. Enveloped payloads are checked before decoding and before writing. Direct binary state
 keeps its old provider schema: its logical Orleans encoding is checked after the provider loads
 the value and before each explicit write. Pre-decode protection for that direct format belongs to

@@ -880,6 +880,23 @@ type SiloConfigBuilder() =
         }
 
     /// <summary>
+    /// Set the initial default for one named persistent stream provider (Orleans 10.4+).
+    /// Explicit positions and checkpoints override it. Configure the same default on all
+    /// pulling-agent silos; this neither registers a provider nor rewinds an existing subscription.
+    /// </summary>
+    [<CustomOperation("streamInitialSubscriptionStartPosition")>]
+    member _.StreamInitialSubscriptionStartPosition
+        (config: SiloConfig, name: string, position: Orleans.FSharp.Streaming.StreamStartPosition) =
+        if String.IsNullOrWhiteSpace name then
+            invalidArg (nameof name) "Stream provider name cannot be empty or whitespace."
+        if obj.ReferenceEquals(position, null) then
+            nullArg (nameof position)
+        { config with
+            CustomServices =
+                config.CustomServices
+                @ [ Orleans.FSharp.Streaming.StreamSubscriptionInterop.configureDefault name position ] }
+
+    /// <summary>
     /// Configures the silo to use an in-memory reminder service.
     /// Suitable for development and testing. Reminders will not persist across silo restarts.
     /// </summary>

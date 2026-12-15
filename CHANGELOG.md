@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-15
+
+### Added
+
+- First-class stream start controls: `StreamStartPosition.Latest` / `EarliestAvailable`,
+  immutable `StreamSubscriptionOptions`, and item, filtered, batch, and TaskSeq subscription helpers.
+  A concrete checkpoint takes precedence; omitted options preserve the provider default.
+- Named-provider defaults through `streamInitialSubscriptionStartPosition` in `siloConfig` and
+  `StreamProviders.withInitialSubscriptionStartPosition`. Explicit positions require Orleans
+  10.4+ at runtime and fail clearly on older runtimes; the package minimum remains 10.1.0.
+
+### Fixed
+
+- A pre-cancelled TaskSeq no longer starts a subscription. Disposing during the initial
+  provider call now releases the returned handle exactly once, even if it arrives later.
+  Ordinary subscriptions continue to work with providers that do not implement cursors.
+
+### Changed
+
+- Update Microsoft.Extensions and ASP.NET Core dependencies to 10.0.16, refresh runtime and
+  build dependencies, and align the project template with FsCheck 3.6.0 and Test SDK 17.14.2.
+  The supported Orleans range is unchanged.
+- Update the documentation site's dependencies and use `css-what` 8.1.0 for SVGO 4.1.0
+  to resolve the npm audit findings.
+
 ## [5.0.2] - 2026-11-02
 
 ### Fixed

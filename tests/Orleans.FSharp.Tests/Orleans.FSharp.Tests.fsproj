@@ -2,8 +2,6 @@
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
-    <!-- FSharp.Analyzers.SDK 0.36.0 pins FSharp.Core 10.0.101; we run 10.1.x -->
-    <NoWarn>$(NoWarn);NU1608</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +14,7 @@
     <Compile Include="SerializationProperties.fs" />
     <Compile Include="StateMachineProperties.fs" />
     <Compile Include="StreamingTests.fs" />
+    <Compile Include="StreamStartPositionTests.fs" />
     <Compile Include="SiloConfigTests.fs" />
     <Compile Include="LoggingTests.fs" />
     <Compile Include="TestHarnessTests.fs" />

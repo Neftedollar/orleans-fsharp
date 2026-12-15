@@ -25,6 +25,7 @@
     <Compile Include="PersistenceRoundtripTests.fs" />
     <Compile Include="SiloConfigTests.fs" />
     <Compile Include="StreamingIntegrationTests.fs" />
+    <Compile Include="StreamStartPositionStreamingIntegrationTests.fs" />
     <Compile Include="CorrelationTests.fs" />
     <Compile Include="TestHarnessIntegrationTests.fs" />
     <Compile Include="OneWayIntegrationTests.fs" />
