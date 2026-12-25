@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- The circuit breaker opens on the configured number of consecutive failures, however far apart they
+  are. With retries it could previously stay closed forever.
 - Resolve the npm audit findings in the documentation site's dependencies.
 
 ## [5.1.1] - 2026-12-15
