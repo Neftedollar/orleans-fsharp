@@ -13,10 +13,10 @@ description: "Task-oriented paths through the current Orleans.FSharp functional 
 
 ## Start a new current-API project
 
-Install the Orleans.FSharp 5.1.1 template:
+Install the Orleans.FSharp 5.2.0 template:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyApp
 ```
 

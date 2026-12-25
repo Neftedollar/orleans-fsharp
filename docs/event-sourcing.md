@@ -435,7 +435,7 @@ this library's:
 The native [Orleans LogStorage adaptor](https://github.com/dotnet/orleans/blob/v10.1.0/src/Orleans.EventSourcing/LogStorage/LogViewAdaptor.cs)
 can catch and log a failed view update, skip that fold, and advance the log position anyway.
 It does not remove the durable entry. This is adaptor behavior, not the result a functional
-caller should expect from Orleans.FSharp 5.1.1:
+caller should expect from Orleans.FSharp 5.2.0:
 
 - **Before append:** the runtime decodes the encoded events, folds them over tentative state
   (including earlier explicit submissions), and encodes and reads each intermediate view. If

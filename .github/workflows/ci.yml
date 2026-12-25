@@ -432,7 +432,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v5.* ]]; then
             candidate="${GITHUB_REF_NAME#v}"
           else
-            candidate="5.1.1-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+            candidate="5.2.0-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
           fi
           echo "version=$candidate" >> "$GITHUB_OUTPUT"
           echo "Release candidate: $candidate"

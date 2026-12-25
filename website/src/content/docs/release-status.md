@@ -5,25 +5,41 @@ description: "Orleans.FSharp 5.1.1 release status and verified production bounda
 
 # Release and Production Status
 
-This page documents Orleans.FSharp 5.1.1 (release date: 15 December 2026), its verified
+This page documents Orleans.FSharp 5.2.0 (release date: 25 December 2026), its verified
 compatibility boundaries, and the status of earlier release lines. Package availability is
-listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.1).
+listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.2.0).
 
 ## Release channels
 
 | Channel | Status | Use it for |
 |---|---|---|
-| Orleans.FSharp `5.1.1` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.2.0` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.1.1` | Previous stable line | Applications on the 5.1 line |
 | Orleans.FSharp `5.1.0` | Superseded | First release with stream start positions |
-| Orleans.FSharp `5.0.2` | Previous stable line | Applications on the 5.0 line |
+| Orleans.FSharp `5.0.2` | Superseded stable line | Applications on the 5.0 line |
 | Orleans.FSharp `5.0.1` | Superseded | First template with the startup correction |
 | Orleans.FSharp `5.0.0` | Superseded | Existing applications; its project template has the startup defect documented below |
 | Orleans.FSharp `4.1.0` | Superseded stable line | Existing applications preparing a 5.0 migration |
 | Legacy authoring models | Archived and unsupported | Migration reference for existing applications only |
 
-The current documentation describes 5.1.1. Use the `v5.1.1` tag for immutable release
+The current documentation describes 5.2.0. Use the `v5.2.0` tag for immutable release
 documentation. Applications remaining on 4.1 should use the documentation at the `v4.1.0`
 tag while planning their migration.
+
+### 5.2.0 provider, TLS and resilience fixes
+
+The Redis, Azure Storage, ADO.NET, Cosmos DB, DynamoDB, Event Hubs and Azure Queue helpers now fit the
+options their Orleans packages expect; earlier versions threw when the configuration was applied.
+Redis and Azure grain directories receive their connection string. TLS connections are established,
+provided both sides hold [certificates issued for one DNS name](/orleans-fsharp/security/#what-the-certificates-need).
+
+The circuit breaker counts consecutive failures. `configureServices` and `useSerilog` also apply
+through `SiloConfig.applyToSiloBuilder`. `addCosmosStorage` needs a connection string, not an account
+URL, and `useKubernetesClustering` needs a clustering provider next to it. The wire format and the
+Orleans package minimum are unchanged.
+
+CI runs a silo on the Redis helpers against a live server. The Event Hubs, Cosmos DB and ADO.NET
+helpers are checked against the real packages' options, not against live services.
 
 ### 5.1.1 reliability fixes
 
@@ -63,7 +79,7 @@ The Legacy archive receives no new Legacy release line, features, compatibility 
 fixes. New applications should use `grainContract`, `grainFor`, `journaledGrainFor`, typed API
 records, and `FunctionalGrain.ref`.
 
-## Production boundaries in 5.1.1
+## Production boundaries in 5.2.0
 
 ### The 5.0.0 project template needs a one-line contract correction
 
@@ -110,7 +126,7 @@ that subscription when enumeration ends, including early exit.
 
 ### Functional persistence payloads are bounded per codec
 
-Orleans.FSharp 5.1.1 defaults to **16 MiB** for one encoded functional state value, journal event, or
+Orleans.FSharp 5.2.0 defaults to **16 MiB** for one encoded functional state value, journal event, or
 snapshot. Enveloped payloads are checked before decoding and before writing. Direct binary state
 keeps its old provider schema: its logical Orleans encoding is checked after the provider loads
 the value and before each explicit write. Pre-decode protection for that direct format belongs to

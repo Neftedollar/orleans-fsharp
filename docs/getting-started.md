@@ -10,7 +10,7 @@ to write a minimal single-file example. Neither path requires the other.
 > `FunctionalGrain.ref`. Earlier authoring models are isolated in the unsupported
 > [Legacy archive](legacy/index.md).
 
-> **Version scope.** This guide describes Orleans.FSharp 5.1.1 (release date: 15 December 2026); see [Release and Production Status](release-status.md).
+> **Version scope.** This guide describes Orleans.FSharp 5.2.0 (release date: 25 December 2026); see [Release and Production Status](release-status.md).
 
 ## What you'll learn
 
@@ -26,11 +26,11 @@ to write a minimal single-file example. Neither path requires the other.
 
 ## Path A: Use the MyCounter template
 
-From a parent directory that does not already contain `MyCounter`, install the 5.1.1 template,
+From a parent directory that does not already contain `MyCounter`, install the 5.2.0 template,
 generate the solution, and run the silo from the generated project root:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyCounter
 cd MyCounter
 dotnet run --project src/MyCounter.Silo
@@ -67,8 +67,8 @@ Create a separate console project and add the packages:
 ```bash
 dotnet new console -lang F# -o CounterFromScratch
 cd CounterFromScratch
-dotnet add package Orleans.FSharp --version 5.1.1
-dotnet add package Orleans.FSharp.Runtime --version 5.1.1
+dotnet add package Orleans.FSharp --version 5.2.0
+dotnet add package Orleans.FSharp.Runtime --version 5.2.0
 dotnet add package Microsoft.Orleans.Server --version 10.4.2
 ```
 
@@ -224,7 +224,7 @@ the template's tests. See [Testing](testing.md) for pure handler and TestingHost
 | Guide | Description |
 |---|---|
 | [Functional Grain Runtime](functional-runtime.md) | The short path through the current authoring model |
-| [Release and Production Status](release-status.md) | Orleans.FSharp 5.1.1 release and production boundaries |
+| [Release and Production Status](release-status.md) | Orleans.FSharp 5.2.0 release and production boundaries |
 | [Rolling Updates and Rollback](rolling-updates.md) | Deploy contract and schema changes while old silos are still running |
 | [Functional Runtime Reference](functional-grains.md) | Complete builder operations, invariants, and edge cases |
 | [Examples](examples.md) | Runnable projects mapped to features and use cases |

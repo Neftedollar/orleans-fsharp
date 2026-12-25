@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-25
+
 ### Added
 
 - `StreamProviders.addEventHubStreamsWithCheckpoints` configures Event Hubs together with the

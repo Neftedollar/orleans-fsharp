@@ -1,6 +1,6 @@
 # API Reference
 
-> This reference describes Orleans.FSharp 5.1.1 (release date: 15 December 2026). See
+> This reference describes Orleans.FSharp 5.2.0 (release date: 25 December 2026). See
 > [Release and Production Status](release-status.md) for verified production boundaries.
 
 **Quick reference for the public modules, types, and functions in Orleans.FSharp.**
@@ -892,7 +892,7 @@ the public `AllowAsync` suppression attribute; installing it alone does not run 
 [Analyzers guide](analyzers.md).
 
 ```bash
-dotnet add package Orleans.FSharp.Analyzers --version 5.1.1
+dotnet add package Orleans.FSharp.Analyzers --version 5.2.0
 ```
 
 ### Diagnostics
