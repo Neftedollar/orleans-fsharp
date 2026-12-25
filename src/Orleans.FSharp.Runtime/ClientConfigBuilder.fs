@@ -83,40 +83,6 @@ module ClientConfig =
         ]
 
     /// <summary>
-    /// Invokes an extension method on IClientBuilder by name, searching loaded assemblies.
-    /// Throws InvalidOperationException with a helpful message if the method or assembly is not found.
-    /// </summary>
-    /// <param name="methodName">The name of the static extension method to locate and invoke.</param>
-    /// <param name="args">The arguments to pass after the leading <see cref="IClientBuilder"/> parameter.</param>
-    /// <param name="packageHint">The NuGet package name to mention in the error message if the method cannot be found.</param>
-    /// <param name="clientBuilder">The IClientBuilder instance passed as the extension method's first argument.</param>
-    /// <exception cref="System.InvalidOperationException">No matching extension method is found in any loaded assembly.</exception>
-    let private invokeClientExtensionMethod (methodName: string) (args: obj array) (packageHint: string) (clientBuilder: IClientBuilder) =
-        let clientBuilderType = typeof<IClientBuilder>
-
-        let extensionMethod =
-            AppDomain.CurrentDomain.GetAssemblies()
-            |> Array.collect (fun asm ->
-                try asm.GetTypes() with _ -> Array.empty)
-            |> Array.collect (fun t ->
-                if t.IsAbstract && t.IsSealed then // static classes
-                    t.GetMethods(Reflection.BindingFlags.Static ||| Reflection.BindingFlags.Public)
-                    |> Array.filter (fun m ->
-                        m.Name = methodName
-                        && m.GetParameters().Length = args.Length + 1
-                        && clientBuilderType.IsAssignableFrom(m.GetParameters().[0].ParameterType))
-                else
-                    Array.empty)
-            |> Array.tryHead
-
-        match extensionMethod with
-        | Some m ->
-            m.Invoke(null, Array.append [| box clientBuilder |] args) |> ignore
-        | None ->
-            invalidOp
-                $"Extension method '{methodName}' not found. Install the NuGet package '{packageHint}' and ensure it is referenced in your project."
-
-    /// <summary>
     /// Applies the client configuration to an IClientBuilder.
     /// Used when configuring a client via UseOrleansClient.
     /// </summary>
@@ -187,16 +153,7 @@ module ClientConfig =
         | None -> ()
 
         // Apply TLS configuration
-        match config.TlsConfig with
-        | Some(TlsSubject subject) ->
-            invokeClientExtensionMethod "UseTls" [| box subject |] "Microsoft.Orleans.Connections.Security" clientBuilder
-        | Some(TlsCertificate cert) ->
-            invokeClientExtensionMethod "UseTls" [| box cert |] "Microsoft.Orleans.Connections.Security" clientBuilder
-        | Some(MutualTlsSubject subject) ->
-            invokeClientExtensionMethod "UseTls" [| box subject |] "Microsoft.Orleans.Connections.Security" clientBuilder
-        | Some(MutualTlsCertificate cert) ->
-            invokeClientExtensionMethod "UseTls" [| box cert |] "Microsoft.Orleans.Connections.Security" clientBuilder
-        | None -> ()
+        config.TlsConfig |> Option.iter (fun tls -> Tls.apply<IClientBuilder> tls clientBuilder)
 
         // Apply custom services last, so they can replace anything registered above.
         config.CustomServices

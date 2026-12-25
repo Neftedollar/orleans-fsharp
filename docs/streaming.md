@@ -562,8 +562,12 @@ Broadcast channels did not gain equivalent stateless-worker semantics. See
 ```fsharp
 open Orleans.FSharp.StreamProviders
 
-let configFn = StreamProviders.addEventHubStreams "EventHub" connStr "my-hub"
+let configFn =
+    StreamProviders.addEventHubStreamsWithCheckpoints "EventHub" connStr "my-hub" storageConnStr
 ```
+
+The checkpoints go to Azure Table Storage. To register a checkpointer of your own, use
+`addEventHubStreams`, which takes no storage connection; Orleans does not start the provider without one.
 
 ### Azure Queue
 

@@ -13,17 +13,17 @@
 
 ## TLS Encryption
 
-Orleans silo-to-silo and client-to-silo communication can be encrypted with TLS. Requires the `Microsoft.Orleans.Connections.Security` NuGet package.
+Orleans silo-to-silo and client-to-silo communication can be encrypted with TLS. Requires the `Microsoft.Orleans.Connections.Security` NuGet package on every silo and client.
 
 ### Silo TLS
 
 ```fsharp
 open Orleans.FSharp.Runtime
 
-// By certificate subject name (from certificate store)
+// By certificate subject name (from the certificate store)
 let config = siloConfig {
     addRedisClustering redisConn
-    useTls "CN=my-silo-cert"
+    useTls "CN=orleans.example.com"
 }
 
 // By certificate instance
@@ -40,22 +40,42 @@ let config = siloConfig {
 ```fsharp
 let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000" ]
-    useTls "CN=my-client-cert"
+    useTls "CN=orleans.example.com"
 }
+```
+
+### What the certificates need
+
+- **A trusted chain and a private key.** Self-signed or expired certificates are refused.
+- **The right store,** when looked up by subject: the current user's personal store, then the local machine's where the platform has one (Linux does not).
+- **One common DNS name.** Each side only accepts a peer whose certificate carries the DNS name of its own certificate (the first DNS entry of the subject alternative name; wildcards work). Silos and clients can hold different certificates, issued for the same name.
+
+When the names have to differ, leave the TLS keyword out and name the expected peer with the native call:
+
+```fsharp
+open Orleans.Hosting
+
+builder.UseOrleansClient(fun client ->
+    ClientConfig.applyToBuilder config client
+
+    client.UseTls(clientCert, fun options ->
+        options.OnAuthenticateAsClient <- fun _ handshake -> handshake.TargetHost <- "silo.example.com")
+    |> ignore)
+|> ignore
 ```
 
 ---
 
 ## Mutual TLS (mTLS)
 
-Mutual TLS requires both the server and client to present certificates. This provides stronger authentication than one-way TLS.
+With mutual TLS both sides present a certificate. Orleans asks for one on every connection by default, so `useTls` already refuses a client without a certificate; `useMutualTls` applies the same configuration and states the intent.
 
 ### Silo mTLS
 
 ```fsharp
 let config = siloConfig {
     addRedisClustering redisConn
-    useMutualTls "CN=my-silo-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 
 // Or with a certificate instance
@@ -70,7 +90,7 @@ let config = siloConfig {
 ```fsharp
 let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000" ]
-    useMutualTls "CN=my-client-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -79,7 +99,7 @@ let config = clientConfig {
 - Always use valid certificates from a trusted certificate authority in production.
 - Never disable certificate validation in production environments.
 - Rotate certificates before they expire.
-- Use separate certificates for silos and clients in mTLS deployments.
+- Use separate certificates for silos and clients in mTLS deployments, issued for the same DNS name.
 - Store certificate passwords in a secrets manager (Azure Key Vault, AWS Secrets Manager, HashiCorp Vault).
 
 ---
@@ -413,7 +433,7 @@ TLS is configured. Ensure TLS is enabled in production:
 
 ```fsharp
 let config = siloConfig {
-    useTls "CN=my-silo-cert"   // encrypts all silo communication
+    useTls "CN=orleans.example.com"   // encrypts all silo communication
 }
 ```
 

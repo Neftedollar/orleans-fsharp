@@ -699,7 +699,8 @@ A functional definition consumes a stream declaratively with `onStream` instead;
 
 | Function | Signature | Description |
 |---|---|---|
-| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider |
+| `addEventHubStreamsWithCheckpoints` | `string -> string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider with checkpoints in Azure Table Storage |
+| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider without a checkpointer; register your own |
 | `addAzureQueueStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Azure Queue provider |
 | `addRedisStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Redis Streams provider (**experimental**: needs a prerelease `Microsoft.Orleans.Streaming.Redis`) |
 | `withInitialSubscriptionStartPosition` | `string -> StreamStartPosition -> ISiloBuilder -> ISiloBuilder` | named-provider default, Orleans 10.4+; does not register a provider or rewind an existing subscription |
@@ -729,8 +730,8 @@ for the same setting. See [silo configuration](silo-configuration.md#initial-sub
 
 | Function | Signature | Description |
 |---|---|---|
-| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Enable K8s clustering |
-| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | K8s with custom namespace |
+| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's identity from its pod; needs a clustering provider as well |
+| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, with the namespace as `ServiceId` |
 
 ---
 

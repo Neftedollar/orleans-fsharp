@@ -606,46 +606,45 @@ The silo is pre-configured with in-memory storage (the default store plus `Defau
 
 ## Kubernetes
 
-The `Kubernetes` module (namespace `Orleans.FSharp.Kubernetes`) configures silo clustering
-for Kubernetes deployments.  It uses reflection to call the Orleans Kubernetes extension
-method, so the NuGet package `Microsoft.Orleans.Hosting.Kubernetes` remains an optional
-runtime dependency — your silo project only needs it when deployed to Kubernetes.
+The `Kubernetes` module (namespace `Orleans.FSharp.Kubernetes`) integrates a silo with the pod it
+runs in: the silo's name, address and cluster identity come from the pod, and silos whose pod has
+been deleted are declared dead. It calls Orleans' `UseKubernetesHosting` by reflection, so the NuGet
+package `Microsoft.Orleans.Hosting.Kubernetes` remains an optional runtime dependency — your silo
+project only needs it when deployed to Kubernetes.
 
-### Standard Kubernetes clustering
+It does not store cluster membership. Configure a clustering provider as well; a silo without one
+does not start.
+
+### Kubernetes hosting with Redis clustering
 
 ```fsharp
 open Orleans.FSharp.Kubernetes
 
-// Returns ISiloBuilder -> ISiloBuilder; apply during silo configuration
-let configure = Kubernetes.useKubernetesClustering
+let config = siloConfig {
+    addRedisClustering redisConn
+    addRedisStorage "Default" redisConn
+}
 
-// Wire it into a siloConfig manually when you need more control
 builder.UseOrleans(fun siloBuilder ->
-    siloBuilder |> configure |> ignore) |> ignore
+    SiloConfig.applyToSiloBuilder config siloBuilder
+    Kubernetes.useKubernetesClustering siloBuilder |> ignore)
+|> ignore
 ```
 
-### Multi-tenant: Kubernetes clustering with a custom namespace
+### Multi-tenant: a custom namespace as the service id
 
 ```fsharp
 // Uses the Kubernetes namespace as the Orleans ServiceId
-let configure = Kubernetes.useKubernetesClusteringWithNamespace "my-k8s-namespace"
-
-builder.UseOrleans(fun siloBuilder ->
-    siloBuilder |> configure |> ignore) |> ignore
+Kubernetes.useKubernetesClusteringWithNamespace "my-k8s-namespace" siloBuilder |> ignore
 ```
 
-### How it works
-
-Both functions search all loaded assemblies for the `UseKubernetesHosting` extension method
-at runtime.  If the package is not found, an `InvalidOperationException` is thrown with a
-clear message naming the missing NuGet package.  This keeps the core library free of a hard
-assembly dependency on the Kubernetes hosting package.
+If the package is not referenced, both functions throw an `InvalidOperationException` that names it.
 
 ### API
 
 | Function | Signature | Description |
 |---|---|---|
-| `Kubernetes.useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Configure Kubernetes clustering (uses Kubernetes API for silo discovery) |
+| `Kubernetes.useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's name, address and cluster identity from its pod |
 | `Kubernetes.useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, but sets `ClusterOptions.ServiceId` to the given namespace |
 
 ---

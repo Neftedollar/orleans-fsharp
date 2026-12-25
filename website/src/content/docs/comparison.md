@@ -15,7 +15,7 @@ description: Comparison of Orleans.FSharp, raw C# Microsoft Orleans, Akkling (Ak
 | **F# API** | Typed API records with `grainContract` / `grainFor`; `siloConfig {}` for hosting | Manual interop (class inheritance) | Native CEs (`actorOf`, `spawnAnonymous`) | None (C# API) |
 | **State persistence** | Typed facets (`usePersistentState`) | Automatic (attribute) | Manual | Manual |
 | **Type safety** | Compile-time checked API records, DU state | Runtime errors | Typed messages | Runtime errors |
-| **Clustering** | Built-in (Redis, Azure, Kubernetes) | Built-in | Akka.Cluster | Built-in |
+| **Clustering** | Built-in (Redis, Azure Table, ADO.NET) | Built-in | Akka.Cluster | Built-in |
 | **.NET version** | .NET 10 | .NET 10 | .NET 6+ | .NET 6+ |
 | **Testing** | GrainArbitrary + FsCheck | Manual mocking | TestKit | Manual mocking |
 | **Backed by** | Community (MIT) | Microsoft | Community | Community |
@@ -114,7 +114,7 @@ Akkling provides an idiomatic F# API for Akka.NET — a port of the JVM Akka act
 - You need automatic state persistence without boilerplate
 - You want property-based testing with auto-generated command sequences
 - You are targeting .NET 10
-- You want built-in Kubernetes clustering support
+- You deploy to Kubernetes and want silos to take their identity from their pod
 
 ## Orleans.FSharp vs Proto.Actor
 

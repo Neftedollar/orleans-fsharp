@@ -4340,8 +4340,12 @@ Broadcast channels did not gain equivalent stateless-worker semantics. See
 ```fsharp
 open Orleans.FSharp.StreamProviders
 
-let configFn = StreamProviders.addEventHubStreams "EventHub" connStr "my-hub"
+let configFn =
+    StreamProviders.addEventHubStreamsWithCheckpoints "EventHub" connStr "my-hub" storageConnStr
 ```
+
+The checkpoints go to Azure Table Storage. To register a checkpointer of your own, use
+`addEventHubStreams`, which takes no storage connection; Orleans does not start the provider without one.
 
 ### Azure Queue
 
@@ -5535,21 +5539,26 @@ The second argument is the ADO.NET provider invariant. Common values: `"Npgsql"`
 
 ### Kubernetes
 
-Use the `Kubernetes` module for automatic discovery via the Kubernetes API:
+The `Kubernetes` module takes the silo's name, address and cluster identity from its pod, and
+declares silos dead once their pod is deleted. It does not store cluster membership, so it needs one
+of the clustering providers above; without one the silo does not start.
 
 ```fsharp
 open Orleans.FSharp.Kubernetes
 
-siloConfig {
-    // Use CustomClustering to wire Kubernetes hosting
-    addCustomStorage "Default" (fun sb -> sb)
+let config = siloConfig {
+    addRedisClustering connStr
+    addRedisStorage "Default" connStr
 }
 
-// Apply Kubernetes clustering separately on the ISiloBuilder
-Kubernetes.useKubernetesClustering siloBuilder |> ignore
+builder.UseOrleans(fun siloBuilder ->
+    SiloConfig.applyToSiloBuilder config siloBuilder
+    Kubernetes.useKubernetesClustering siloBuilder |> ignore)
+|> ignore
 ```
 
-Requires `Microsoft.Orleans.Hosting.Kubernetes`.
+Requires `Microsoft.Orleans.Hosting.Kubernetes`, and the pod labels, environment variables and role
+binding that [Orleans' Kubernetes hosting](https://learn.microsoft.com/dotnet/orleans/deployment/kubernetes) expects.
 
 ---
 
@@ -5604,10 +5613,14 @@ siloConfig { addAdoNetStorage "Default" connStr "Npgsql" }
 Requires `Microsoft.Orleans.Persistence.Cosmos`.
 
 ```fsharp
-let endpoint = Environment.GetEnvironmentVariable("COSMOS_ENDPOINT")
+// "AccountEndpoint=https://...;AccountKey=...;"
+let connStr = Environment.GetEnvironmentVariable("COSMOS_CONNECTION")
 
-siloConfig { addCosmosStorage "Default" endpoint "MyDatabase" }
+siloConfig { addCosmosStorage "Default" connStr "MyDatabase" }
 ```
+
+The account's URL alone is rejected: it carries no credential. To use a token credential, or to let
+Orleans create the database and container, call `AddCosmosGrainStorage` from `addCustomStorage`.
 
 ### DynamoDB
 
@@ -5720,11 +5733,18 @@ Use the `StreamProviders` module:
 open Orleans.FSharp.StreamProviders
 
 let connStr = Environment.GetEnvironmentVariable("EVENTHUB_CONNECTION")
-let configureFn = StreamProviders.addEventHubStreams "EventHubProvider" connStr "my-hub"
+let checkpoints = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONNECTION")
+
+let configureFn =
+    StreamProviders.addEventHubStreamsWithCheckpoints "EventHubProvider" connStr "my-hub" checkpoints
 
 // Apply to siloBuilder directly
 configureFn siloBuilder |> ignore
 ```
+
+Orleans does not start an Event Hubs provider without a checkpointer; this one keeps its checkpoints
+in Azure Table Storage. `addEventHubStreams` takes no checkpoint storage and is for silos that
+register their own `IStreamQueueCheckpointerFactory`. Both read the `$Default` consumer group.
 
 ### Azure Queue
 
@@ -5775,6 +5795,8 @@ siloConfig {
 
 ## TLS / mTLS
 
+See [what the certificates need](https://neftedollar.com/orleans-fsharp/security/#what-the-certificates-need) before choosing one.
+
 ### TLS by subject name
 
 Requires `Microsoft.Orleans.Connections.Security`.
@@ -5782,7 +5804,7 @@ Requires `Microsoft.Orleans.Connections.Security`.
 ```fsharp
 siloConfig {
     useLocalhostClustering
-    useTls "CN=my-silo-cert"
+    useTls "CN=orleans.example.com"
 }
 ```
 
@@ -5802,7 +5824,7 @@ siloConfig {
 ```fsharp
 siloConfig {
     useLocalhostClustering
-    useMutualTls "CN=my-silo-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -6135,7 +6157,7 @@ let config = siloConfig {
     addRedisReminderService redisConn
 
     // Security
-    useMutualTls "CN=orleans-silo"
+    useMutualTls "CN=orleans.example.com"
 
     // Observability
     enableHealthChecks
@@ -6282,12 +6304,15 @@ clientConfig {
 
 ## TLS
 
+Clients need a certificate with the same DNS name as the silos' certificate. See
+[what the certificates need](https://neftedollar.com/orleans-fsharp/security/#what-the-certificates-need).
+
 ### TLS by subject name
 
 ```fsharp
 clientConfig {
     useLocalhostClustering
-    useTls "CN=my-client-cert"
+    useTls "CN=orleans.example.com"
 }
 ```
 
@@ -6307,7 +6332,7 @@ clientConfig {
 ```fsharp
 clientConfig {
     useLocalhostClustering
-    useMutualTls "CN=my-client-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -6406,7 +6431,7 @@ let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000"; "10.0.0.2:30000" ]
     clusterId "production"
     serviceId "my-app"
-    useMutualTls "CN=orleans-client"
+    useMutualTls "CN=orleans.example.com"
     gatewayListRefreshPeriod (TimeSpan.FromSeconds 30.)
     addMemoryStreams "Events"
 }
@@ -6922,17 +6947,17 @@ old-looking object using the new binary does not prove backward compatibility.
 
 ## TLS Encryption
 
-Orleans silo-to-silo and client-to-silo communication can be encrypted with TLS. Requires the `Microsoft.Orleans.Connections.Security` NuGet package.
+Orleans silo-to-silo and client-to-silo communication can be encrypted with TLS. Requires the `Microsoft.Orleans.Connections.Security` NuGet package on every silo and client.
 
 ### Silo TLS
 
 ```fsharp
 open Orleans.FSharp.Runtime
 
-// By certificate subject name (from certificate store)
+// By certificate subject name (from the certificate store)
 let config = siloConfig {
     addRedisClustering redisConn
-    useTls "CN=my-silo-cert"
+    useTls "CN=orleans.example.com"
 }
 
 // By certificate instance
@@ -6949,22 +6974,42 @@ let config = siloConfig {
 ```fsharp
 let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000" ]
-    useTls "CN=my-client-cert"
+    useTls "CN=orleans.example.com"
 }
+```
+
+### What the certificates need
+
+- **A trusted chain and a private key.** Self-signed or expired certificates are refused.
+- **The right store,** when looked up by subject: the current user's personal store, then the local machine's where the platform has one (Linux does not).
+- **One common DNS name.** Each side only accepts a peer whose certificate carries the DNS name of its own certificate (the first DNS entry of the subject alternative name; wildcards work). Silos and clients can hold different certificates, issued for the same name.
+
+When the names have to differ, leave the TLS keyword out and name the expected peer with the native call:
+
+```fsharp
+open Orleans.Hosting
+
+builder.UseOrleansClient(fun client ->
+    ClientConfig.applyToBuilder config client
+
+    client.UseTls(clientCert, fun options ->
+        options.OnAuthenticateAsClient <- fun _ handshake -> handshake.TargetHost <- "silo.example.com")
+    |> ignore)
+|> ignore
 ```
 
 ---
 
 ## Mutual TLS (mTLS)
 
-Mutual TLS requires both the server and client to present certificates. This provides stronger authentication than one-way TLS.
+With mutual TLS both sides present a certificate. Orleans asks for one on every connection by default, so `useTls` already refuses a client without a certificate; `useMutualTls` applies the same configuration and states the intent.
 
 ### Silo mTLS
 
 ```fsharp
 let config = siloConfig {
     addRedisClustering redisConn
-    useMutualTls "CN=my-silo-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 
 // Or with a certificate instance
@@ -6979,7 +7024,7 @@ let config = siloConfig {
 ```fsharp
 let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000" ]
-    useMutualTls "CN=my-client-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -6988,7 +7033,7 @@ let config = clientConfig {
 - Always use valid certificates from a trusted certificate authority in production.
 - Never disable certificate validation in production environments.
 - Rotate certificates before they expire.
-- Use separate certificates for silos and clients in mTLS deployments.
+- Use separate certificates for silos and clients in mTLS deployments, issued for the same DNS name.
 - Store certificate passwords in a secrets manager (Azure Key Vault, AWS Secrets Manager, HashiCorp Vault).
 
 ---
@@ -7322,7 +7367,7 @@ TLS is configured. Ensure TLS is enabled in production:
 
 ```fsharp
 let config = siloConfig {
-    useTls "CN=my-silo-cert"   // encrypts all silo communication
+    useTls "CN=orleans.example.com"   // encrypts all silo communication
 }
 ```
 
@@ -8471,46 +8516,45 @@ The silo is pre-configured with in-memory storage (the default store plus `Defau
 
 ## Kubernetes
 
-The `Kubernetes` module (namespace `Orleans.FSharp.Kubernetes`) configures silo clustering
-for Kubernetes deployments.  It uses reflection to call the Orleans Kubernetes extension
-method, so the NuGet package `Microsoft.Orleans.Hosting.Kubernetes` remains an optional
-runtime dependency — your silo project only needs it when deployed to Kubernetes.
+The `Kubernetes` module (namespace `Orleans.FSharp.Kubernetes`) integrates a silo with the pod it
+runs in: the silo's name, address and cluster identity come from the pod, and silos whose pod has
+been deleted are declared dead. It calls Orleans' `UseKubernetesHosting` by reflection, so the NuGet
+package `Microsoft.Orleans.Hosting.Kubernetes` remains an optional runtime dependency — your silo
+project only needs it when deployed to Kubernetes.
 
-### Standard Kubernetes clustering
+It does not store cluster membership. Configure a clustering provider as well; a silo without one
+does not start.
+
+### Kubernetes hosting with Redis clustering
 
 ```fsharp
 open Orleans.FSharp.Kubernetes
 
-// Returns ISiloBuilder -> ISiloBuilder; apply during silo configuration
-let configure = Kubernetes.useKubernetesClustering
+let config = siloConfig {
+    addRedisClustering redisConn
+    addRedisStorage "Default" redisConn
+}
 
-// Wire it into a siloConfig manually when you need more control
 builder.UseOrleans(fun siloBuilder ->
-    siloBuilder |> configure |> ignore) |> ignore
+    SiloConfig.applyToSiloBuilder config siloBuilder
+    Kubernetes.useKubernetesClustering siloBuilder |> ignore)
+|> ignore
 ```
 
-### Multi-tenant: Kubernetes clustering with a custom namespace
+### Multi-tenant: a custom namespace as the service id
 
 ```fsharp
 // Uses the Kubernetes namespace as the Orleans ServiceId
-let configure = Kubernetes.useKubernetesClusteringWithNamespace "my-k8s-namespace"
-
-builder.UseOrleans(fun siloBuilder ->
-    siloBuilder |> configure |> ignore) |> ignore
+Kubernetes.useKubernetesClusteringWithNamespace "my-k8s-namespace" siloBuilder |> ignore
 ```
 
-### How it works
-
-Both functions search all loaded assemblies for the `UseKubernetesHosting` extension method
-at runtime.  If the package is not found, an `InvalidOperationException` is thrown with a
-clear message naming the missing NuGet package.  This keeps the core library free of a hard
-assembly dependency on the Kubernetes hosting package.
+If the package is not referenced, both functions throw an `InvalidOperationException` that names it.
 
 ### API
 
 | Function | Signature | Description |
 |---|---|---|
-| `Kubernetes.useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Configure Kubernetes clustering (uses Kubernetes API for silo discovery) |
+| `Kubernetes.useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's name, address and cluster identity from its pod |
 | `Kubernetes.useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, but sets `ClusterOptions.ServiceId` to the given namespace |
 
 ---
@@ -9942,7 +9986,8 @@ A functional definition consumes a stream declaratively with `onStream` instead;
 
 | Function | Signature | Description |
 |---|---|---|
-| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider |
+| `addEventHubStreamsWithCheckpoints` | `string -> string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider with checkpoints in Azure Table Storage |
+| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider without a checkpointer; register your own |
 | `addAzureQueueStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Azure Queue provider |
 | `addRedisStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Redis Streams provider (**experimental**: needs a prerelease `Microsoft.Orleans.Streaming.Redis`) |
 | `withInitialSubscriptionStartPosition` | `string -> StreamStartPosition -> ISiloBuilder -> ISiloBuilder` | named-provider default, Orleans 10.4+; does not register a provider or rewind an existing subscription |
@@ -9972,8 +10017,8 @@ for the same setting. See [silo configuration](https://neftedollar.com/orleans-f
 
 | Function | Signature | Description |
 |---|---|---|
-| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Enable K8s clustering |
-| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | K8s with custom namespace |
+| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's identity from its pod; needs a clustering provider as well |
+| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, with the namespace as `ServiceId` |
 
 ---
 
@@ -10310,7 +10355,7 @@ own workload.
 | **F# API** | Typed API records with `grainContract` / `grainFor`; `siloConfig {}` for hosting | Manual interop (class inheritance) | Native CEs (`actorOf`, `spawnAnonymous`) | None (C# API) |
 | **State persistence** | Typed facets (`usePersistentState`) | Automatic (attribute) | Manual | Manual |
 | **Type safety** | Compile-time checked API records, DU state | Runtime errors | Typed messages | Runtime errors |
-| **Clustering** | Built-in (Redis, Azure, Kubernetes) | Built-in | Akka.Cluster | Built-in |
+| **Clustering** | Built-in (Redis, Azure Table, ADO.NET) | Built-in | Akka.Cluster | Built-in |
 | **.NET version** | .NET 10 | .NET 10 | .NET 6+ | .NET 6+ |
 | **Testing** | GrainArbitrary + FsCheck | Manual mocking | TestKit | Manual mocking |
 | **Backed by** | Community (MIT) | Microsoft | Community | Community |
@@ -10409,7 +10454,7 @@ Akkling provides an idiomatic F# API for Akka.NET — a port of the JVM Akka act
 - You need automatic state persistence without boilerplate
 - You want property-based testing with auto-generated command sequences
 - You are targeting .NET 10
-- You want built-in Kubernetes clustering support
+- You deploy to Kubernetes and want silos to take their identity from their pod
 
 ## Orleans.FSharp vs Proto.Actor
 
