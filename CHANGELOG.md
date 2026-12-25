@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Resolve the npm audit findings in the documentation site's dependencies.
+
 ## [5.1.1] - 2026-12-15
 
 ### Fixed
