@@ -198,6 +198,10 @@ module ClientConfig =
             invokeClientExtensionMethod "UseTls" [| box cert |] "Microsoft.Orleans.Connections.Security" clientBuilder
         | None -> ()
 
+        // Apply custom services last, so they can replace anything registered above.
+        config.CustomServices
+        |> List.iter (fun f -> f clientBuilder.Services)
+
     /// <summary>
     /// Applies the client configuration to a HostApplicationBuilder.
     /// Calls UseOrleansClient on the builder and applies all configured providers.
@@ -208,10 +212,6 @@ module ClientConfig =
     let applyToHost (config: ClientConfig) (builder: HostApplicationBuilder) : unit =
         builder.UseOrleansClient(fun clientBuilder -> applyToBuilder config clientBuilder)
         |> ignore
-
-        // Apply custom services
-        config.CustomServices
-        |> List.iter (fun f -> f builder.Services)
 
     /// <summary>
     /// Builds an IClusterClient from the configuration using a HostApplicationBuilder.

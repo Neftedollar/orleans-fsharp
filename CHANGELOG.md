@@ -6,6 +6,9 @@
 
 - The circuit breaker opens on the configured number of consecutive failures, however far apart they
   are. With retries it could previously stay closed forever.
+- `configureServices` and `useSerilog` also take effect through `SiloConfig.applyToSiloBuilder`, and
+  client `configureServices` through `ClientConfig.applyToBuilder`. They used to be ignored there,
+  including in `TestHarness`.
 - Resolve the npm audit findings in the documentation site's dependencies.
 
 ## [5.1.1] - 2026-12-15

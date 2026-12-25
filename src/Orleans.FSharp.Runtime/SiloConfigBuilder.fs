@@ -448,7 +448,8 @@ module SiloConfig =
     let private preloadManifestAssemblies () = manifestAssemblies.Force() |> ignore
 
     /// <summary>
-    /// Applies the silo configuration to an ISiloBuilder.
+    /// Applies the silo configuration to an ISiloBuilder, including custom service registrations
+    /// and Serilog.
     /// Used when configuring a silo via TestClusterBuilder or UseOrleans.
     /// </summary>
     /// <param name="config">The silo configuration to apply.</param>
@@ -626,10 +627,20 @@ module SiloConfig =
         |> List.iter (fun startupTask ->
             siloBuilder.AddStartupTask(fun sp ct -> startupTask sp ct) |> ignore)
 
+        // Apply Serilog
+        if config.UseSerilog then
+            siloBuilder.Services.AddLogging(fun loggingBuilder ->
+                loggingBuilder.AddSerilog() |> ignore)
+            |> ignore
+
+        // Apply custom services last, so they can replace anything registered above.
+        config.CustomServices
+        |> List.iter (fun f -> f siloBuilder.Services)
+
     /// <summary>
     /// Applies the silo configuration to a HostApplicationBuilder.
-    /// Calls UseOrleans on the builder and applies all configured providers.
-    /// Also applies custom service registrations and Serilog if enabled.
+    /// Calls UseOrleans on the builder and applies the whole configuration, as
+    /// <c>applyToSiloBuilder</c> does.
     /// </summary>
     /// <param name="config">The silo configuration to apply.</param>
     /// <param name="builder">The HostApplicationBuilder to configure.</param>
@@ -642,16 +653,6 @@ module SiloConfig =
 
         builder.UseOrleans(fun siloBuilder -> applyToSiloBuilder config siloBuilder)
         |> ignore
-
-        // Apply Serilog
-        if config.UseSerilog then
-            builder.Services.AddLogging(fun loggingBuilder ->
-                loggingBuilder.AddSerilog() |> ignore)
-            |> ignore
-
-        // Apply custom services
-        config.CustomServices
-        |> List.iter (fun f -> f builder.Services)
 
 /// <summary>
 /// Computation expression builder for declaratively configuring an Orleans silo.

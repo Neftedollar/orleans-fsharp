@@ -7,6 +7,8 @@ open Swensen.Unquote
 open FsCheck
 open FsCheck.Xunit
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Hosting
+open Microsoft.Extensions.Logging
 open Orleans
 open Orleans.FSharp
 open Orleans.FSharp.Runtime
@@ -361,3 +363,39 @@ let ``building a silo config forces the manifest pre-load`` () =
 
     test <@ config.ClusteringMode |> Option.exists isLocalhost @>
     test <@ SiloConfig.manifestAssemblies.IsValueCreated @>
+
+type private Marker() =
+    class
+    end
+
+/// Both entry points apply the whole configuration: a web host or a test cluster hands over an
+/// ISiloBuilder and never calls applyToHost.
+[<Theory>]
+[<InlineData true>]
+[<InlineData false>]
+let ``configureServices and useSerilog reach the host on both silo entry points`` (throughHost: bool) =
+    let mutable calls = 0
+
+    let config =
+        siloConfig {
+            useLocalhostClustering
+            useSerilog
+
+            configureServices (fun services ->
+                calls <- calls + 1
+                services.AddSingleton<Marker>() |> ignore)
+        }
+
+    let builder = Host.CreateApplicationBuilder()
+
+    if throughHost then
+        SiloConfig.applyToHost config builder
+    else
+        builder.UseOrleans(fun silo -> SiloConfig.applyToSiloBuilder config silo) |> ignore
+
+    use host = builder.Build()
+    test <@ host.Services.GetServices<Marker>() |> Seq.length = 1 @>
+    test <@ calls = 1 @>
+
+    let loggerProviders = host.Services.GetServices<ILoggerProvider>() |> Seq.toList
+    test <@ loggerProviders |> List.exists (fun provider -> provider :? Serilog.Extensions.Logging.SerilogLoggerProvider) @>

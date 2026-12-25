@@ -6,6 +6,7 @@ open Swensen.Unquote
 open FsCheck
 open FsCheck.Xunit
 open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Hosting
 open Orleans.FSharp.Runtime
 
 /// <summary>Helper to check if a ClientClusteringMode is Localhost.</summary>
@@ -76,6 +77,20 @@ let ``clientConfig CE adds custom services`` () =
     let services = ServiceCollection() :> IServiceCollection
     config.CustomServices |> List.iter (fun f -> f services)
     test <@ called @>
+
+[<Fact>]
+let ``client configureServices is applied to an IClientBuilder directly`` () =
+    let mutable calls = 0
+
+    let config =
+        clientConfig {
+            useLocalhostClustering
+            configureServices (fun (_services: IServiceCollection) -> calls <- calls + 1)
+        }
+
+    let builder = Host.CreateApplicationBuilder()
+    builder.UseOrleansClient(fun client -> ClientConfig.applyToBuilder config client) |> ignore
+    test <@ calls = 1 @>
 
 [<Fact>]
 let ``clientConfig CE composes all options`` () =
