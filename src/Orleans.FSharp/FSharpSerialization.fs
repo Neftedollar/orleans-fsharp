@@ -3,12 +3,8 @@ namespace Orleans.FSharp.FSharpSerialization
 open System
 open System.IO
 open System.Reflection
-open Microsoft.Extensions.DependencyInjection
-open Microsoft.Extensions.DependencyInjection.Extensions
-open Microsoft.Extensions.Options
+open Orleans.FSharp
 open Orleans.Hosting
-open Orleans.Serialization
-open Orleans.Serialization.Configuration
 
 /// <summary>
 /// Functions for registering F# type support with the Orleans serializer.
@@ -29,19 +25,9 @@ module FSharpSerialization =
                     )
                 )
 
-        let manifests = assembly.GetCustomAttributes<TypeManifestProviderAttribute>() |> Seq.toArray
-
-        if Array.isEmpty manifests then
+        if not (ProviderPackage.addManifest assembly builder.Services) then
             invalidOp
                 "The 'Microsoft.Orleans.Serialization.FSharp' package has no Orleans serializer manifest. Use a version compatible with your Orleans runtime."
-
-        builder.Services.AddSerializer(fun serializer ->
-            for manifest in manifests do
-                // AddAssembly registers the same singleton, but can duplicate automatic discovery.
-                serializer.Services.TryAddEnumerable(
-                    ServiceDescriptor.Singleton(typeof<IConfigureOptions<TypeManifestOptions>>, manifest.ProviderType)
-                ))
-        |> ignore
 
         builder
 

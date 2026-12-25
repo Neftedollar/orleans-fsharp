@@ -82,7 +82,8 @@ type ResilienceOptions =
         /// Delay between retries. Default: 1 second
         RetryDelay: TimeSpan
 
-        /// Open the circuit after this many consecutive failures. None = disabled.
+        /// Open the circuit after this many consecutive failures, however far apart they
+        /// are. A success starts the count again. None = disabled.
         /// `execute` caches circuit state by the identity of this exact immutable options
         /// instance plus result type — see "Circuit state and pipeline identity" below.
         CircuitBreakerThreshold: int option
@@ -114,7 +115,7 @@ call itself, not at configuration time:
 
 - `Timeout` must be between **10 ms and 24 hours**. `TimeSpan.Zero` is not "no timeout"; use
   `None` for that.
-- `CircuitBreakerThreshold` must be **at least 2** (it maps to Polly's `MinimumThroughput`).
+- `CircuitBreakerThreshold` must be **at least 2**, the lowest `MinimumThroughput` Polly accepts.
   `Some 1` and `Some 0` both throw.
 
 ### `GrainResilience.retry`
@@ -284,7 +285,7 @@ val circuitBreaker
 ```
 
 ```fsharp
-// Open after 5 failures; stay open for 30 seconds
+// Open after 5 consecutive failures; stay open for 30 seconds
 let private cb = GrainResilience.circuitBreaker 5 (TimeSpan.FromSeconds 30)
 
 member _.CallExternalService(cmd) =
@@ -326,7 +327,8 @@ This means:
   ```
 
 - The circuit breaker sits between them, so it sees one outcome per execution — the retry
-  strategy's final verdict, not each attempt.
+  strategy's final verdict, not each attempt. A cancelled execution, including one ended by the
+  outer timeout, neither counts as a failure nor resets the count.
 - A single Polly `TimeoutRejectedException` or `BrokenCircuitException` bypasses the retry.
 
 ### Circuit state and pipeline identity

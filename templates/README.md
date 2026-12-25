@@ -5,7 +5,7 @@ Project template for the current functional Orleans.FSharp API: typed `grainCont
 It does not create an application CodeGen bridge or use the Legacy `grain { }` API.
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyApp
 ```
 

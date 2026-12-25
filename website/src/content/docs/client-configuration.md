@@ -115,12 +115,15 @@ clientConfig {
 
 ## TLS
 
+Clients need a certificate with the same DNS name as the silos' certificate. See
+[what the certificates need](/orleans-fsharp/security/#what-the-certificates-need).
+
 ### TLS by subject name
 
 ```fsharp
 clientConfig {
     useLocalhostClustering
-    useTls "CN=my-client-cert"
+    useTls "CN=orleans.example.com"
 }
 ```
 
@@ -140,7 +143,7 @@ clientConfig {
 ```fsharp
 clientConfig {
     useLocalhostClustering
-    useMutualTls "CN=my-client-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -239,7 +242,7 @@ let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000"; "10.0.0.2:30000" ]
     clusterId "production"
     serviceId "my-app"
-    useMutualTls "CN=orleans-client"
+    useMutualTls "CN=orleans.example.com"
     gatewayListRefreshPeriod (TimeSpan.FromSeconds 30.)
     addMemoryStreams "Events"
 }

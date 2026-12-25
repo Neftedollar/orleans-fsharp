@@ -2,6 +2,39 @@
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-25
+
+### Added
+
+- `StreamProviders.addEventHubStreamsWithCheckpoints` configures Event Hubs together with the
+  checkpoint table Orleans requires. `addEventHubStreams` alone leaves the checkpointer to you.
+
+### Fixed
+
+- The optional-provider helpers now work with the real Orleans packages. They looked a method up by
+  name and argument count only and then passed it arguments of the wrong type, so these threw when
+  the configuration was applied: Redis, Azure Table and ADO.NET clustering; Redis, Azure Blob, Azure
+  Table, ADO.NET, Cosmos DB and DynamoDB storage; Redis reminders; Event Hubs and Azure Queue
+  streams; TLS and mutual TLS by certificate subject.
+- TLS connections are now established. Orleans leaves the expected peer name empty, which makes .NET
+  refuse every certificate; each side now expects a certificate for the DNS name of its own.
+- The Redis and Azure grain directories receive their connection string, which was silently dropped.
+- Generated serializers of optional provider packages are registered. Messages on Redis streams
+  failed with `CodecNotFoundException`.
+- The circuit breaker opens on the configured number of consecutive failures, however far apart they
+  are. With retries it could previously stay closed forever.
+- `configureServices` and `useSerilog` also take effect through `SiloConfig.applyToSiloBuilder`, and
+  client `configureServices` through `ClientConfig.applyToBuilder`. They used to be ignored there,
+  including in `TestHarness`.
+- Resolve the npm audit findings in the documentation site's dependencies.
+
+### Changed
+
+- `addCosmosStorage` takes an Azure Cosmos DB connection string and rejects a bare account URL when
+  the configuration is applied.
+- The documentation no longer describes `useKubernetesClustering` as a clustering provider: it takes
+  the silo's identity from its pod and needs a separate provider for cluster membership.
+
 ## [5.1.1] - 2026-12-15
 
 ### Fixed

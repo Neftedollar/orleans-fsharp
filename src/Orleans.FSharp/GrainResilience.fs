@@ -23,8 +23,9 @@ type ResilienceOptions =
 
         /// <summary>
         /// Number of consecutive failures that cause the circuit to open.
-        /// Set to <c>None</c> to disable the circuit breaker.
-        /// Maps to <c>MinimumThroughput</c> in Polly v8's rate-based circuit breaker.
+        /// Set to <c>None</c> to disable the circuit breaker. Must be at least 2.
+        /// A failure is one execution whose retries are exhausted. Any success starts the count
+        /// again; the time between failures does not matter.
         /// <para>
         /// Circuit state lives in the pipeline object, and <c>execute</c> builds a fresh pipeline
         /// only once per exact immutable options instance and result type. Reuse the same options
@@ -68,6 +69,50 @@ module GrainResilience =
         }
 
     /// <summary>
+    /// Sets up circuit-breaker options to open the circuit on the <paramref name="threshold"/>-th
+    /// consecutive failure.
+    /// </summary>
+    /// <remarks>
+    /// Polly's own breaker is rate-based: it needs a number of outcomes inside a sampling window.
+    /// No fixed window fits, because one execution can take anything from a millisecond to every
+    /// retry's full response timeout: a short window forgets slow failures before enough of them
+    /// have been seen, and a long one keeps the circuit closed until old successes have left it.
+    /// So the failures are counted here, and Polly is told about a failure only once the count is
+    /// reached. Its window is then as long, and its ratio as low, as it allows, which makes that one
+    /// report open the circuit; opening, half-opening and closing stay Polly's.
+    /// </remarks>
+    let private breakOnConsecutiveFailures<'T, 'Options when 'Options :> CircuitBreakerStrategyOptions<'T>>
+        (threshold: int)
+        (breakDuration: TimeSpan)
+        (options: 'Options)
+        : 'Options =
+        let consecutiveFailures = ref 0
+        let state = CircuitBreakerStateProvider()
+
+        options.ShouldHandle <-
+            Func<CircuitBreakerPredicateArguments<'T>, ValueTask<bool>>(fun args ->
+                match args.Outcome.Exception with
+                | null ->
+                    Interlocked.Exchange(consecutiveFailures, 0) |> ignore
+                    ValueTask<bool>(false)
+                // As in Polly's default, a cancellation says nothing about the callee's health.
+                | :? OperationCanceledException -> ValueTask<bool>(false)
+                | _ ->
+                    let count = Interlocked.Increment consecutiveFailures
+                    // A failed probe reopens the circuit whatever the count: a call started
+                    // before the circuit opened may have succeeded since and reset it.
+                    ValueTask<bool>(count >= threshold || state.CircuitState = CircuitState.HalfOpen))
+
+        options.StateProvider <- state
+        // 2 is the lowest throughput Polly accepts. A lower threshold is passed on as it is, so
+        // that Polly still rejects it.
+        options.MinimumThroughput <- min threshold 2
+        options.FailureRatio <- Double.Epsilon
+        options.SamplingDuration <- TimeSpan.FromDays 1.0
+        options.BreakDuration <- breakDuration
+        options
+
+    /// <summary>
     /// Builds a <see cref="ResiliencePipeline{T}"/> from <see cref="ResilienceOptions"/>.
     /// In Polly v8 the strategy added first is the outermost one, so the layering is
     /// timeout (outer) → circuit breaker → retry (inner) → the protected call. The timeout is
@@ -98,12 +143,8 @@ module GrainResilience =
                 |> Option.defaultValue (TimeSpan.FromSeconds(30.0))
 
             builder.AddCircuitBreaker(
-                CircuitBreakerStrategyOptions<'T>(
-                    FailureRatio = 1.0,
-                    MinimumThroughput = threshold,
-                    SamplingDuration = TimeSpan.FromSeconds(float threshold * 2.0),
-                    BreakDuration = breakDuration
-                )
+                CircuitBreakerStrategyOptions<'T>()
+                |> breakOnConsecutiveFailures<'T, _> threshold breakDuration
             )
             |> ignore
         | None -> ()
@@ -284,18 +325,14 @@ module GrainResilience =
     /// Throws <see cref="BrokenCircuitException"/> when the circuit is open.
     /// </summary>
     /// <param name="threshold">
-    /// Minimum number of failures within the sampling window before the circuit opens.
+    /// Number of consecutive failures that opens the circuit; at least 2.
     /// </param>
     /// <param name="breakDuration">How long the circuit stays open before becoming half-open.</param>
     /// <returns>A reusable <see cref="ResiliencePipeline"/> with circuit-breaker state.</returns>
     let circuitBreaker (threshold: int) (breakDuration: TimeSpan) : ResiliencePipeline =
         ResiliencePipelineBuilder()
             .AddCircuitBreaker(
-                CircuitBreakerStrategyOptions(
-                    FailureRatio = 1.0,
-                    MinimumThroughput = threshold,
-                    SamplingDuration = TimeSpan.FromSeconds(float threshold * 2.0),
-                    BreakDuration = breakDuration
-                )
+                CircuitBreakerStrategyOptions()
+                |> breakOnConsecutiveFailures<obj, _> threshold breakDuration
             )
             .Build()

@@ -100,21 +100,26 @@ The second argument is the ADO.NET provider invariant. Common values: `"Npgsql"`
 
 ### Kubernetes
 
-Use the `Kubernetes` module for automatic discovery via the Kubernetes API:
+The `Kubernetes` module takes the silo's name, address and cluster identity from its pod, and
+declares silos dead once their pod is deleted. It does not store cluster membership, so it needs one
+of the clustering providers above; without one the silo does not start.
 
 ```fsharp
 open Orleans.FSharp.Kubernetes
 
-siloConfig {
-    // Use CustomClustering to wire Kubernetes hosting
-    addCustomStorage "Default" (fun sb -> sb)
+let config = siloConfig {
+    addRedisClustering connStr
+    addRedisStorage "Default" connStr
 }
 
-// Apply Kubernetes clustering separately on the ISiloBuilder
-Kubernetes.useKubernetesClustering siloBuilder |> ignore
+builder.UseOrleans(fun siloBuilder ->
+    SiloConfig.applyToSiloBuilder config siloBuilder
+    Kubernetes.useKubernetesClustering siloBuilder |> ignore)
+|> ignore
 ```
 
-Requires `Microsoft.Orleans.Hosting.Kubernetes`.
+Requires `Microsoft.Orleans.Hosting.Kubernetes`, and the pod labels, environment variables and role
+binding that [Orleans' Kubernetes hosting](https://learn.microsoft.com/dotnet/orleans/deployment/kubernetes) expects.
 
 ---
 
@@ -169,10 +174,14 @@ siloConfig { addAdoNetStorage "Default" connStr "Npgsql" }
 Requires `Microsoft.Orleans.Persistence.Cosmos`.
 
 ```fsharp
-let endpoint = Environment.GetEnvironmentVariable("COSMOS_ENDPOINT")
+// "AccountEndpoint=https://...;AccountKey=...;"
+let connStr = Environment.GetEnvironmentVariable("COSMOS_CONNECTION")
 
-siloConfig { addCosmosStorage "Default" endpoint "MyDatabase" }
+siloConfig { addCosmosStorage "Default" connStr "MyDatabase" }
 ```
+
+The account's URL alone is rejected: it carries no credential. To use a token credential, or to let
+Orleans create the database and container, call `AddCosmosGrainStorage` from `addCustomStorage`.
 
 ### DynamoDB
 
@@ -285,11 +294,18 @@ Use the `StreamProviders` module:
 open Orleans.FSharp.StreamProviders
 
 let connStr = Environment.GetEnvironmentVariable("EVENTHUB_CONNECTION")
-let configureFn = StreamProviders.addEventHubStreams "EventHubProvider" connStr "my-hub"
+let checkpoints = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONNECTION")
+
+let configureFn =
+    StreamProviders.addEventHubStreamsWithCheckpoints "EventHubProvider" connStr "my-hub" checkpoints
 
 // Apply to siloBuilder directly
 configureFn siloBuilder |> ignore
 ```
+
+Orleans does not start an Event Hubs provider without a checkpointer; this one keeps its checkpoints
+in Azure Table Storage. `addEventHubStreams` takes no checkpoint storage and is for silos that
+register their own `IStreamQueueCheckpointerFactory`. Both read the `$Default` consumer group.
 
 ### Azure Queue
 
@@ -340,6 +356,8 @@ siloConfig {
 
 ## TLS / mTLS
 
+See [what the certificates need](/orleans-fsharp/security/#what-the-certificates-need) before choosing one.
+
 ### TLS by subject name
 
 Requires `Microsoft.Orleans.Connections.Security`.
@@ -347,7 +365,7 @@ Requires `Microsoft.Orleans.Connections.Security`.
 ```fsharp
 siloConfig {
     useLocalhostClustering
-    useTls "CN=my-silo-cert"
+    useTls "CN=orleans.example.com"
 }
 ```
 
@@ -367,7 +385,7 @@ siloConfig {
 ```fsharp
 siloConfig {
     useLocalhostClustering
-    useMutualTls "CN=my-silo-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -700,7 +718,7 @@ let config = siloConfig {
     addRedisReminderService redisConn
 
     // Security
-    useMutualTls "CN=orleans-silo"
+    useMutualTls "CN=orleans.example.com"
 
     // Observability
     enableHealthChecks

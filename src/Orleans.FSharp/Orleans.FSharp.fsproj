@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <Compile Include="Prelude.fs" />
+    <Compile Include="ProviderPackage.fs" />
     <Compile Include="GrainState.fs" />
     <Compile Include="GrainRef.fs" />
     <Compile Include="GrainBuilder.fs" />

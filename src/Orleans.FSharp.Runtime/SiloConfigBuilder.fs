@@ -1,6 +1,7 @@
 namespace Orleans.FSharp.Runtime
 
 open System
+open System.Security.Cryptography
 open System.Security.Cryptography.X509Certificates
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
@@ -8,6 +9,7 @@ open Microsoft.Extensions.Logging
 open Orleans
 open Orleans.Configuration
 open Orleans.Hosting
+open Orleans.FSharp
 open Orleans.FSharp.Versioning
 open Orleans.Streams
 open Serilog
@@ -16,6 +18,8 @@ open Microsoft.Extensions.Diagnostics.HealthChecks
 
 /// <summary>
 /// Specifies TLS/mTLS configuration for securing Orleans silo communication.
+/// Each side accepts only a peer whose valid certificate carries the DNS name of its own
+/// certificate, so silos and clients need certificates issued for one common name.
 /// </summary>
 [<NoEquality; NoComparison>]
 type TlsConfig =
@@ -31,6 +35,94 @@ type TlsConfig =
     /// <summary>Mutual TLS using an X509Certificate2 instance.
     /// Requires the Microsoft.Orleans.Connections.Security NuGet package at runtime.</summary>
     | MutualTlsCertificate of certificate: X509Certificate2
+
+/// <summary>Applies a <see cref="TlsConfig"/> to a silo or client builder.</summary>
+[<RequireQualifiedAccess>]
+module internal Tls =
+
+    let private packageName = "Microsoft.Orleans.Connections.Security"
+
+    /// <summary>
+    /// Orleans matches the subject's values without their attribute names, so the documented
+    /// "CN=my-cert" form has to be reduced to "my-cert" to match anything.
+    /// </summary>
+    let private subjectName (subject: string) =
+        if subject.StartsWith("CN=", StringComparison.OrdinalIgnoreCase) && not (subject.Contains ',') then
+            subject.Substring("CN=".Length).Trim()
+        else
+            subject
+
+    /// <summary>
+    /// The personal store holding a valid certificate for the subject: the current user's, or the
+    /// machine's when only that one has it. Linux has no personal store for the machine.
+    /// </summary>
+    let private storeLocation (subject: string) =
+        let isIn (location: StoreLocation) =
+            try
+                use store = new X509Store(StoreName.My, location)
+                store.Open(OpenFlags.ReadOnly ||| OpenFlags.OpenExistingOnly)
+                store.Certificates.Find(X509FindType.FindBySubjectName, subject, true).Count > 0
+            with :? CryptographicException ->
+                false
+
+        if not (isIn StoreLocation.CurrentUser) && isIn StoreLocation.LocalMachine then
+            StoreLocation.LocalMachine
+        else
+            StoreLocation.CurrentUser
+
+    /// <summary>
+    /// Requires the other side of an outgoing connection to present a certificate for the same DNS
+    /// name as the local one.
+    /// </summary>
+    /// <remarks>
+    /// Orleans passes no expected name to the TLS handshake, and .NET then rejects every certificate
+    /// as RemoteCertificateNameMismatch, so without this no silo or client can connect.
+    /// </remarks>
+    let private expectOwnName (options: obj) =
+        let setTargetHost (authentication: obj) =
+            match options.GetType().GetProperty("LocalCertificate").GetValue options with
+            | :? X509Certificate2 as certificate ->
+                let name = certificate.GetNameInfo(X509NameType.DnsName, false)
+
+                // A wildcard is a pattern, not a host: ask for a host it covers.
+                let host = if name.StartsWith("*.", StringComparison.Ordinal) then "silo" + name.Substring 1 else name
+
+                authentication |> ProviderPackage.set "TargetHost" host
+            | _ -> ()
+
+        options
+        |> ProviderPackage.set
+            "OnAuthenticateAsClient"
+            (Action<obj, obj>(fun _connection authentication -> setTargetHost authentication))
+
+    /// <summary>Calls the <c>UseTls</c> overload for the configured certificate.</summary>
+    /// <typeparam name="TBuilder"><c>ISiloBuilder</c> or <c>IClientBuilder</c>.</typeparam>
+    /// <param name="config">The TLS configuration.</param>
+    /// <param name="builder">The builder to configure.</param>
+    let apply<'TBuilder> (config: TlsConfig) (builder: 'TBuilder) : unit =
+        match config with
+        | TlsSubject subject
+        | MutualTlsSubject subject ->
+            let subject = subjectName subject
+
+            builder
+            |> ProviderPackage.invoke<'TBuilder>
+                packageName
+                "UseTls"
+                [
+                    ProviderPackage.Value StoreName.My
+                    ProviderPackage.Value subject
+                    ProviderPackage.Value false // allowInvalid
+                    ProviderPackage.Value(storeLocation subject)
+                    ProviderPackage.Options("TlsOptions", expectOwnName)
+                ]
+        | TlsCertificate certificate
+        | MutualTlsCertificate certificate ->
+            builder
+            |> ProviderPackage.invoke<'TBuilder>
+                packageName
+                "UseTls"
+                [ ProviderPackage.Value certificate; ProviderPackage.Options("TlsOptions", expectOwnName) ]
 
 /// <summary>
 /// Configuration for the Orleans Dashboard.
@@ -75,7 +167,7 @@ type StorageProvider =
     | AzureTableStorage of connectionString: string
     /// <summary>ADO.NET-based grain storage using the given connection string and provider invariant (e.g., "Npgsql", "System.Data.SqlClient").</summary>
     | AdoNetStorage of connectionString: string * invariant: string
-    /// <summary>Azure Cosmos DB-based grain storage using the given account endpoint and database name.
+    /// <summary>Azure Cosmos DB-based grain storage using the given account connection string and database name.
     /// Requires the Microsoft.Orleans.Persistence.Cosmos NuGet package at runtime.</summary>
     | CosmosStorage of accountEndpoint: string * databaseName: string
     /// <summary>Amazon DynamoDB-based grain storage using the given AWS region.
@@ -358,56 +450,6 @@ module SiloConfig =
         ]
 
     /// <summary>
-    /// Invokes an extension method on ISiloBuilder by name, searching loaded assemblies.
-    /// Throws InvalidOperationException with a helpful message if the method or assembly is not found.
-    /// </summary>
-    /// <param name="methodName">The name of the static extension method to locate and invoke.</param>
-    /// <param name="args">The arguments to pass after the leading <see cref="ISiloBuilder"/> parameter.</param>
-    /// <param name="packageHint">The NuGet package name to mention in the error message if the method cannot be found.</param>
-    /// <param name="siloBuilder">The ISiloBuilder instance passed as the extension method's first argument.</param>
-    /// <exception cref="System.InvalidOperationException">No matching extension method is found in any loaded assembly.</exception>
-    let private invokeExtensionMethod (methodName: string) (args: obj array) (packageHint: string) (siloBuilder: ISiloBuilder) =
-        let siloBuilderType = typeof<ISiloBuilder>
-
-        // A PackageReference does not guarantee that its assembly has been loaded by the time the
-        // Orleans configuration delegate runs. Try the package name and the usual
-        // Microsoft.Orleans.* -> Orleans.* assembly name before scanning the AppDomain.
-        [
-            packageHint
-
-            if packageHint.StartsWith("Microsoft.", StringComparison.Ordinal) then
-                packageHint.Substring("Microsoft.".Length)
-        ]
-        |> List.distinct
-        |> List.iter (fun assemblyName ->
-            try
-                Reflection.Assembly.Load(assemblyName) |> ignore
-            with _ ->
-                ())
-
-        let extensionMethod =
-            AppDomain.CurrentDomain.GetAssemblies()
-            |> Array.collect (fun asm ->
-                try asm.GetTypes() with _ -> Array.empty)
-            |> Array.collect (fun t ->
-                if t.IsAbstract && t.IsSealed then // static classes
-                    t.GetMethods(Reflection.BindingFlags.Static ||| Reflection.BindingFlags.Public)
-                    |> Array.filter (fun m ->
-                        m.Name = methodName
-                        && m.GetParameters().Length = args.Length + 1
-                        && siloBuilderType.IsAssignableFrom(m.GetParameters().[0].ParameterType))
-                else
-                    Array.empty)
-            |> Array.tryHead
-
-        match extensionMethod with
-        | Some m ->
-            m.Invoke(null, Array.append [| box siloBuilder |] args) |> ignore
-        | None ->
-            invalidOp
-                $"Extension method '{methodName}' not found. Install the NuGet package '{packageHint}' and ensure it is referenced in your project."
-
-    /// <summary>
     /// Every Orleans assembly this one references, loaded once. These are the assemblies Orleans
     /// has to see before it snapshots the grain manifest.
     /// </summary>
@@ -447,8 +489,19 @@ module SiloConfig =
 
     let private preloadManifestAssemblies () = manifestAssemblies.Force() |> ignore
 
+    /// <summary>Sets the connection of an ADO.NET provider's options.</summary>
+    let private setAdoNetConnection (connectionString: string) (invariant: string) (options: obj) =
+        options |> ProviderPackage.set "ConnectionString" connectionString
+        options |> ProviderPackage.set "Invariant" invariant
+
+    /// <summary>Sets the account and database of the Cosmos DB provider's options.</summary>
+    let private setCosmosConnection (connectionString: string) (databaseName: string) (options: obj) =
+        options |> ProviderPackage.call "ConfigureCosmosClient" [ connectionString ]
+        options |> ProviderPackage.set "DatabaseName" databaseName
+
     /// <summary>
-    /// Applies the silo configuration to an ISiloBuilder.
+    /// Applies the silo configuration to an ISiloBuilder, including custom service registrations
+    /// and Serilog.
     /// Used when configuring a silo via TestClusterBuilder or UseOrleans.
     /// </summary>
     /// <param name="config">The silo configuration to apply.</param>
@@ -462,11 +515,28 @@ module SiloConfig =
         match config.ClusteringMode with
         | Some Localhost -> siloBuilder.UseLocalhostClustering() |> ignore
         | Some(RedisClustering connStr) ->
-            invokeExtensionMethod "UseRedisClustering" [| box connStr |] "Microsoft.Orleans.Clustering.Redis" siloBuilder
+            siloBuilder
+            |> ProviderPackage.invoke
+                "Microsoft.Orleans.Clustering.Redis"
+                "UseRedisClustering"
+                [ ProviderPackage.Options("RedisClusteringOptions", ProviderPackage.setRedisConnection connStr) ]
         | Some(AzureTableClustering connStr) ->
-            invokeExtensionMethod "UseAzureStorageClustering" [| box connStr |] "Microsoft.Orleans.Clustering.AzureStorage" siloBuilder
+            siloBuilder
+            |> ProviderPackage.invoke
+                "Microsoft.Orleans.Clustering.AzureStorage"
+                "UseAzureStorageClustering"
+                [
+                    ProviderPackage.Options(
+                        "AzureStorageClusteringOptions",
+                        ProviderPackage.setAzureClient "TableServiceClient" connStr
+                    )
+                ]
         | Some(AdoNetClustering(connStr, invariant)) ->
-            invokeExtensionMethod "UseAdoNetClustering" [| box connStr; box invariant |] "Microsoft.Orleans.Clustering.AdoNet" siloBuilder
+            siloBuilder
+            |> ProviderPackage.invoke
+                "Microsoft.Orleans.Clustering.AdoNet"
+                "UseAdoNetClustering"
+                [ ProviderPackage.Options("AdoNetClusteringSiloOptions", setAdoNetConnection connStr invariant) ]
         | Some(CustomClustering f) -> f siloBuilder |> ignore
         | None -> ()
 
@@ -505,27 +575,68 @@ module SiloConfig =
         // Apply storage providers
         config.StorageProviders
         |> Map.iter (fun name provider ->
+            let addGrainStorage packageName methodName optionsTypeName configure =
+                siloBuilder
+                |> ProviderPackage.invoke
+                    packageName
+                    methodName
+                    [ ProviderPackage.Value name; ProviderPackage.Options(optionsTypeName, configure) ]
+
             match provider with
             | Memory -> siloBuilder.AddMemoryGrainStorage(name) |> ignore
             | RedisStorage connStr ->
-                invokeExtensionMethod "AddRedisGrainStorage" [| box name; box connStr |] "Microsoft.Orleans.Persistence.Redis" siloBuilder
+                addGrainStorage
+                    "Microsoft.Orleans.Persistence.Redis"
+                    "AddRedisGrainStorage"
+                    "RedisStorageOptions"
+                    (ProviderPackage.setRedisConnection connStr)
             | AzureBlobStorage connStr ->
-                invokeExtensionMethod "AddAzureBlobGrainStorage" [| box name; box connStr |] "Microsoft.Orleans.Persistence.AzureStorage" siloBuilder
+                addGrainStorage
+                    "Microsoft.Orleans.Persistence.AzureStorage"
+                    "AddAzureBlobGrainStorage"
+                    "AzureBlobStorageOptions"
+                    (ProviderPackage.setAzureClient "BlobServiceClient" connStr)
             | AzureTableStorage connStr ->
-                invokeExtensionMethod "AddAzureTableGrainStorage" [| box name; box connStr |] "Microsoft.Orleans.Persistence.AzureStorage" siloBuilder
+                addGrainStorage
+                    "Microsoft.Orleans.Persistence.AzureStorage"
+                    "AddAzureTableGrainStorage"
+                    "AzureTableStorageOptions"
+                    (ProviderPackage.setAzureClient "TableServiceClient" connStr)
             | AdoNetStorage(connStr, invariant) ->
-                invokeExtensionMethod "AddAdoNetGrainStorage" [| box name; box connStr; box invariant |] "Microsoft.Orleans.Persistence.AdoNet" siloBuilder
+                addGrainStorage
+                    "Microsoft.Orleans.Persistence.AdoNet"
+                    "AddAdoNetGrainStorage"
+                    "AdoNetGrainStorageOptions"
+                    (setAdoNetConnection connStr invariant)
             | CosmosStorage(accountEndpoint, databaseName) ->
-                invokeExtensionMethod "AddCosmosGrainStorage" [| box name; box accountEndpoint; box databaseName |] "Microsoft.Orleans.Persistence.Cosmos" siloBuilder
+                // The account's URL alone carries no credential, and the Cosmos client would only
+                // say so once the silo is starting.
+                if not (accountEndpoint.Contains("AccountEndpoint=", StringComparison.OrdinalIgnoreCase)) then
+                    invalidOp
+                        $"addCosmosStorage \"{name}\" needs an Azure Cosmos DB connection string (\"AccountEndpoint=...;AccountKey=...;\"), not only the account's URL. To authenticate with a token credential, call AddCosmosGrainStorage from addCustomStorage."
+
+                addGrainStorage
+                    "Microsoft.Orleans.Persistence.Cosmos"
+                    "AddCosmosGrainStorage"
+                    "CosmosGrainStorageOptions"
+                    (setCosmosConnection accountEndpoint databaseName)
             | DynamoDbStorage region ->
-                invokeExtensionMethod "AddDynamoDBGrainStorage" [| box name; box region |] "Microsoft.Orleans.Persistence.DynamoDB" siloBuilder
+                addGrainStorage
+                    "Microsoft.Orleans.Persistence.DynamoDB"
+                    "AddDynamoDBGrainStorage"
+                    "DynamoDBStorageOptions"
+                    (ProviderPackage.set "Service" region)
             | CustomStorage f -> f siloBuilder |> ignore)
 
         // Apply reminder provider
         match config.ReminderProvider with
         | Some MemoryReminder -> siloBuilder.UseInMemoryReminderService() |> ignore
         | Some(RedisReminder connStr) ->
-            invokeExtensionMethod "UseRedisReminderService" [| box connStr |] "Microsoft.Orleans.Reminders.Redis" siloBuilder
+            siloBuilder
+            |> ProviderPackage.invoke
+                "Microsoft.Orleans.Reminders.Redis"
+                "UseRedisReminderService"
+                [ ProviderPackage.Options("RedisReminderTableOptions", ProviderPackage.setRedisConnection connStr) ]
         | Some(CustomReminder f) -> f siloBuilder |> ignore
         | None -> ()
 
@@ -578,36 +689,26 @@ module SiloConfig =
             GrainServicesSiloBuilderExtensions.AddGrainService(siloBuilder.Services, serviceType) |> ignore)
 
         // Apply TLS configuration
-        match config.TlsConfig with
-        | Some(TlsSubject subject) ->
-            invokeExtensionMethod "UseTls" [| box subject |] "Microsoft.Orleans.Connections.Security" siloBuilder
-        | Some(TlsCertificate cert) ->
-            invokeExtensionMethod "UseTls" [| box cert |] "Microsoft.Orleans.Connections.Security" siloBuilder
-        | Some(MutualTlsSubject subject) ->
-            invokeExtensionMethod "UseTls" [| box subject |] "Microsoft.Orleans.Connections.Security" siloBuilder
-        | Some(MutualTlsCertificate cert) ->
-            invokeExtensionMethod "UseTls" [| box cert |] "Microsoft.Orleans.Connections.Security" siloBuilder
-        | None -> ()
+        config.TlsConfig |> Option.iter (fun tls -> Tls.apply<ISiloBuilder> tls siloBuilder)
 
         // Apply Dashboard configuration
         match config.DashboardConfig with
         | Some DashboardDefaults ->
             // AddDashboard has one optional Action<DashboardOptions> parameter in IL. Reflection
             // therefore still needs the null argument even when the caller wants defaults.
-            invokeExtensionMethod "AddDashboard" [| null |] "Microsoft.Orleans.Dashboard" siloBuilder
+            siloBuilder
+            |> ProviderPackage.invoke "Microsoft.Orleans.Dashboard" "AddDashboard" [ ProviderPackage.Value null ]
         | Some(DashboardWithOptions(intervalMs, historyLen, hideTrace)) ->
-            // Keep the Dashboard package optional for Orleans.FSharp.Runtime. Action<'T> is
-            // contravariant, so Action<obj> is accepted by Action<DashboardOptions>; the callback
-            // can set the three public options without a compile-time package reference.
-            let configure =
-                Action<obj>(fun options ->
-                    let optionsType = options.GetType()
+            let configure (options: obj) =
+                options |> ProviderPackage.set "CounterUpdateIntervalMs" intervalMs
+                options |> ProviderPackage.set "HistoryLength" historyLen
+                options |> ProviderPackage.set "HideTrace" hideTrace
 
-                    optionsType.GetProperty("CounterUpdateIntervalMs").SetValue(options, intervalMs)
-                    optionsType.GetProperty("HistoryLength").SetValue(options, historyLen)
-                    optionsType.GetProperty("HideTrace").SetValue(options, hideTrace))
-
-            invokeExtensionMethod "AddDashboard" [| box configure |] "Microsoft.Orleans.Dashboard" siloBuilder
+            siloBuilder
+            |> ProviderPackage.invoke
+                "Microsoft.Orleans.Dashboard"
+                "AddDashboard"
+                [ ProviderPackage.Options("DashboardOptions", configure) ]
         | None -> ()
 
         match config.FSharpSerialization with
@@ -626,10 +727,20 @@ module SiloConfig =
         |> List.iter (fun startupTask ->
             siloBuilder.AddStartupTask(fun sp ct -> startupTask sp ct) |> ignore)
 
+        // Apply Serilog
+        if config.UseSerilog then
+            siloBuilder.Services.AddLogging(fun loggingBuilder ->
+                loggingBuilder.AddSerilog() |> ignore)
+            |> ignore
+
+        // Apply custom services last, so they can replace anything registered above.
+        config.CustomServices
+        |> List.iter (fun f -> f siloBuilder.Services)
+
     /// <summary>
     /// Applies the silo configuration to a HostApplicationBuilder.
-    /// Calls UseOrleans on the builder and applies all configured providers.
-    /// Also applies custom service registrations and Serilog if enabled.
+    /// Calls UseOrleans on the builder and applies the whole configuration, as
+    /// <c>applyToSiloBuilder</c> does.
     /// </summary>
     /// <param name="config">The silo configuration to apply.</param>
     /// <param name="builder">The HostApplicationBuilder to configure.</param>
@@ -642,16 +753,6 @@ module SiloConfig =
 
         builder.UseOrleans(fun siloBuilder -> applyToSiloBuilder config siloBuilder)
         |> ignore
-
-        // Apply Serilog
-        if config.UseSerilog then
-            builder.Services.AddLogging(fun loggingBuilder ->
-                loggingBuilder.AddSerilog() |> ignore)
-            |> ignore
-
-        // Apply custom services
-        config.CustomServices
-        |> List.iter (fun f -> f builder.Services)
 
 /// <summary>
 /// Computation expression builder for declaratively configuring an Orleans silo.
@@ -1196,7 +1297,7 @@ type SiloConfigBuilder() =
     /// </summary>
     /// <param name="config">The current silo configuration being built.</param>
     /// <param name="name">The name of the storage provider.</param>
-    /// <param name="accountEndpoint">The Cosmos DB account endpoint (e.g., "AccountEndpoint=...").</param>
+    /// <param name="accountEndpoint">The Cosmos DB connection string ("AccountEndpoint=...;AccountKey=...;"). The account's URL alone is rejected when the configuration is applied.</param>
     /// <param name="databaseName">The Cosmos DB database name.</param>
     /// <returns>The updated silo configuration with the Cosmos DB storage provider added.</returns>
     /// <exception cref="System.ArgumentException"><paramref name="name"/>, <paramref name="accountEndpoint"/>, or <paramref name="databaseName"/> is empty or whitespace.</exception>

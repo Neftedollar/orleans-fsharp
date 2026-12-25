@@ -2,7 +2,7 @@
 
 Canonical site: https://neftedollar.com/orleans-fsharp/
 Repository: https://github.com/Neftedollar/orleans-fsharp
-Release documented: Orleans.FSharp 5.1.1. Documentation channel: Orleans.FSharp 5.1 stable.
+Release documented: Orleans.FSharp 5.2.0. Documentation channel: Orleans.FSharp 5.2 stable.
 This file contains the complete published documentation. Current functional API pages come first. Unsupported migration material is isolated under the Legacy Archive heading near the end.
 
 ## Author
@@ -15,9 +15,9 @@ This file contains the complete published documentation. Current functional API 
 
 
 
-:::note[Orleans.FSharp 5.1.1]
-This patch fixes journal retries, activation migration and observer renewal. The minimum
-Orleans version remains 10.1.0. Review
+:::note[Orleans.FSharp 5.2.0]
+This release makes the Redis, Azure, ADO.NET, Cosmos DB, DynamoDB, Event Hubs and TLS helpers work with
+the real Orleans packages, and fixes the circuit breaker. The minimum Orleans version remains 10.1.0. Review
 [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) for supported versions and
 verified production boundaries, or the [Legacy migration guide](https://neftedollar.com/orleans-fsharp/legacy/migration/)
 when upgrading from 4.x.
@@ -160,15 +160,15 @@ only the functional runtime.
 ## Quick Start
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyApp
 cd MyApp
 dotnet test
 dotnet run --project src/MyApp.Silo
 ```
 
-A working Orleans.FSharp 5.1.1 solution with a counter grain, FsCheck property tests, and
-silo configuration. The packaged template references the matching 5.1.1 packages.
+A working Orleans.FSharp 5.2.0 solution with a counter grain, FsCheck property tests, and
+silo configuration. The packaged template references the matching 5.2.0 packages.
 
 ## Packages
 
@@ -215,7 +215,7 @@ The current wrapped and composed surface includes:
 
 <CardGrid>
   <LinkCard title="Getting Started" href="/orleans-fsharp/getting-started/" description="Zero to working grain in 15 minutes." />
-  <LinkCard title="Release and Production Status" href="/orleans-fsharp/release-status/" description="Orleans.FSharp 5.1.1, supported versions, and verified production boundaries." />
+  <LinkCard title="Release and Production Status" href="/orleans-fsharp/release-status/" description="Orleans.FSharp 5.2.0, supported versions, and verified production boundaries." />
   <LinkCard title="Recipes" href="/orleans-fsharp/how-to/" description="Task-oriented paths for persistence, streaming, upgrades, and production hosting." />
   <LinkCard title="Examples" href="/orleans-fsharp/examples/" description="Runnable projects mapped to the features they prove." />
   <LinkCard title="Functional Grain Runtime" href="/orleans-fsharp/functional-runtime/" description="The short path through contracts, state, delivery, placement, and transactions." />
@@ -243,7 +243,7 @@ to write a minimal single-file example. Neither path requires the other.
 > `FunctionalGrain.ref`. Earlier authoring models are isolated in the unsupported
 > [Legacy archive](https://neftedollar.com/orleans-fsharp/legacy/).
 
-> **Version scope.** This guide describes Orleans.FSharp 5.1.1 (release date: 15 December 2026); see [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/).
+> **Version scope.** This guide describes Orleans.FSharp 5.2.0 (release date: 25 December 2026); see [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/).
 
 ## What you'll learn
 
@@ -259,11 +259,11 @@ to write a minimal single-file example. Neither path requires the other.
 
 ## Path A: Use the MyCounter template
 
-From a parent directory that does not already contain `MyCounter`, install the 5.1.1 template,
+From a parent directory that does not already contain `MyCounter`, install the 5.2.0 template,
 generate the solution, and run the silo from the generated project root:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyCounter
 cd MyCounter
 dotnet run --project src/MyCounter.Silo
@@ -300,8 +300,8 @@ Create a separate console project and add the packages:
 ```bash
 dotnet new console -lang F# -o CounterFromScratch
 cd CounterFromScratch
-dotnet add package Orleans.FSharp --version 5.1.1
-dotnet add package Orleans.FSharp.Runtime --version 5.1.1
+dotnet add package Orleans.FSharp --version 5.2.0
+dotnet add package Orleans.FSharp.Runtime --version 5.2.0
 dotnet add package Microsoft.Orleans.Server --version 10.4.2
 ```
 
@@ -457,7 +457,7 @@ the template's tests. See [Testing](https://neftedollar.com/orleans-fsharp/testi
 | Guide | Description |
 |---|---|
 | [Functional Grain Runtime](https://neftedollar.com/orleans-fsharp/functional-runtime/) | The short path through the current authoring model |
-| [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) | Orleans.FSharp 5.1.1 release and production boundaries |
+| [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) | Orleans.FSharp 5.2.0 release and production boundaries |
 | [Rolling Updates and Rollback](https://neftedollar.com/orleans-fsharp/rolling-updates/) | Deploy contract and schema changes while old silos are still running |
 | [Functional Runtime Reference](https://neftedollar.com/orleans-fsharp/functional-grains/) | Complete builder operations, invariants, and edge cases |
 | [Examples](https://neftedollar.com/orleans-fsharp/examples/) | Runnable projects mapped to features and use cases |
@@ -477,25 +477,41 @@ isolated in the [Legacy archive](https://neftedollar.com/orleans-fsharp/legacy/)
 
 # Release and Production Status
 
-This page documents Orleans.FSharp 5.1.1 (release date: 15 December 2026), its verified
+This page documents Orleans.FSharp 5.2.0 (release date: 25 December 2026), its verified
 compatibility boundaries, and the status of earlier release lines. Package availability is
-listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.1.1).
+listed on [NuGet](https://www.nuget.org/packages/Orleans.FSharp/5.2.0).
 
 ## Release channels
 
 | Channel | Status | Use it for |
 |---|---|---|
-| Orleans.FSharp `5.1.1` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.2.0` | Current release | New applications and production evaluation |
+| Orleans.FSharp `5.1.1` | Previous stable line | Applications on the 5.1 line |
 | Orleans.FSharp `5.1.0` | Superseded | First release with stream start positions |
-| Orleans.FSharp `5.0.2` | Previous stable line | Applications on the 5.0 line |
+| Orleans.FSharp `5.0.2` | Superseded stable line | Applications on the 5.0 line |
 | Orleans.FSharp `5.0.1` | Superseded | First template with the startup correction |
 | Orleans.FSharp `5.0.0` | Superseded | Existing applications; its project template has the startup defect documented below |
 | Orleans.FSharp `4.1.0` | Superseded stable line | Existing applications preparing a 5.0 migration |
 | Legacy authoring models | Archived and unsupported | Migration reference for existing applications only |
 
-The current documentation describes 5.1.1. Use the `v5.1.1` tag for immutable release
+The current documentation describes 5.2.0. Use the `v5.2.0` tag for immutable release
 documentation. Applications remaining on 4.1 should use the documentation at the `v4.1.0`
 tag while planning their migration.
+
+### 5.2.0 provider, TLS and resilience fixes
+
+The Redis, Azure Storage, ADO.NET, Cosmos DB, DynamoDB, Event Hubs and Azure Queue helpers now fit the
+options their Orleans packages expect; earlier versions threw when the configuration was applied.
+Redis and Azure grain directories receive their connection string. TLS connections are established,
+provided both sides hold [certificates issued for one DNS name](https://neftedollar.com/orleans-fsharp/security/#what-the-certificates-need).
+
+The circuit breaker counts consecutive failures. `configureServices` and `useSerilog` also apply
+through `SiloConfig.applyToSiloBuilder`. `addCosmosStorage` needs a connection string, not an account
+URL, and `useKubernetesClustering` needs a clustering provider next to it. The wire format and the
+Orleans package minimum are unchanged.
+
+CI runs a silo on the Redis helpers against a live server. The Event Hubs, Cosmos DB and ADO.NET
+helpers are checked against the real packages' options, not against live services.
 
 ### 5.1.1 reliability fixes
 
@@ -535,7 +551,7 @@ The Legacy archive receives no new Legacy release line, features, compatibility 
 fixes. New applications should use `grainContract`, `grainFor`, `journaledGrainFor`, typed API
 records, and `FunctionalGrain.ref`.
 
-## Production boundaries in 5.1.1
+## Production boundaries in 5.2.0
 
 ### The 5.0.0 project template needs a one-line contract correction
 
@@ -582,7 +598,7 @@ that subscription when enumeration ends, including early exit.
 
 ### Functional persistence payloads are bounded per codec
 
-Orleans.FSharp 5.1.1 defaults to **16 MiB** for one encoded functional state value, journal event, or
+Orleans.FSharp 5.2.0 defaults to **16 MiB** for one encoded functional state value, journal event, or
 snapshot. Enveloped payloads are checked before decoding and before writing. Direct binary state
 keeps its old provider schema: its logical Orleans encoding is checked after the provider loads
 the value and before each explicit write. Pre-decode protection for that direct format belongs to
@@ -768,10 +784,10 @@ mixed Orleans-runtime cluster, a production provider, or the safety of your migr
 
 ## Start a new current-API project
 
-Install the Orleans.FSharp 5.1.1 template:
+Install the Orleans.FSharp 5.2.0 template:
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyApp
 ```
 
@@ -4340,8 +4356,12 @@ Broadcast channels did not gain equivalent stateless-worker semantics. See
 ```fsharp
 open Orleans.FSharp.StreamProviders
 
-let configFn = StreamProviders.addEventHubStreams "EventHub" connStr "my-hub"
+let configFn =
+    StreamProviders.addEventHubStreamsWithCheckpoints "EventHub" connStr "my-hub" storageConnStr
 ```
+
+The checkpoints go to Azure Table Storage. To register a checkpointer of your own, use
+`addEventHubStreams`, which takes no storage connection; Orleans does not start the provider without one.
 
 ### Azure Queue
 
@@ -4815,7 +4835,7 @@ this library's:
 The native [Orleans LogStorage adaptor](https://github.com/dotnet/orleans/blob/v10.1.0/src/Orleans.EventSourcing/LogStorage/LogViewAdaptor.cs)
 can catch and log a failed view update, skip that fold, and advance the log position anyway.
 It does not remove the durable entry. This is adaptor behavior, not the result a functional
-caller should expect from Orleans.FSharp 5.1.1:
+caller should expect from Orleans.FSharp 5.2.0:
 
 - **Before append:** the runtime decodes the encoded events, folds them over tentative state
   (including earlier explicit submissions), and encodes and reads each intermediate view. If
@@ -5535,21 +5555,26 @@ The second argument is the ADO.NET provider invariant. Common values: `"Npgsql"`
 
 ### Kubernetes
 
-Use the `Kubernetes` module for automatic discovery via the Kubernetes API:
+The `Kubernetes` module takes the silo's name, address and cluster identity from its pod, and
+declares silos dead once their pod is deleted. It does not store cluster membership, so it needs one
+of the clustering providers above; without one the silo does not start.
 
 ```fsharp
 open Orleans.FSharp.Kubernetes
 
-siloConfig {
-    // Use CustomClustering to wire Kubernetes hosting
-    addCustomStorage "Default" (fun sb -> sb)
+let config = siloConfig {
+    addRedisClustering connStr
+    addRedisStorage "Default" connStr
 }
 
-// Apply Kubernetes clustering separately on the ISiloBuilder
-Kubernetes.useKubernetesClustering siloBuilder |> ignore
+builder.UseOrleans(fun siloBuilder ->
+    SiloConfig.applyToSiloBuilder config siloBuilder
+    Kubernetes.useKubernetesClustering siloBuilder |> ignore)
+|> ignore
 ```
 
-Requires `Microsoft.Orleans.Hosting.Kubernetes`.
+Requires `Microsoft.Orleans.Hosting.Kubernetes`, and the pod labels, environment variables and role
+binding that [Orleans' Kubernetes hosting](https://learn.microsoft.com/dotnet/orleans/deployment/kubernetes) expects.
 
 ---
 
@@ -5604,10 +5629,14 @@ siloConfig { addAdoNetStorage "Default" connStr "Npgsql" }
 Requires `Microsoft.Orleans.Persistence.Cosmos`.
 
 ```fsharp
-let endpoint = Environment.GetEnvironmentVariable("COSMOS_ENDPOINT")
+// "AccountEndpoint=https://...;AccountKey=...;"
+let connStr = Environment.GetEnvironmentVariable("COSMOS_CONNECTION")
 
-siloConfig { addCosmosStorage "Default" endpoint "MyDatabase" }
+siloConfig { addCosmosStorage "Default" connStr "MyDatabase" }
 ```
+
+The account's URL alone is rejected: it carries no credential. To use a token credential, or to let
+Orleans create the database and container, call `AddCosmosGrainStorage` from `addCustomStorage`.
 
 ### DynamoDB
 
@@ -5720,11 +5749,18 @@ Use the `StreamProviders` module:
 open Orleans.FSharp.StreamProviders
 
 let connStr = Environment.GetEnvironmentVariable("EVENTHUB_CONNECTION")
-let configureFn = StreamProviders.addEventHubStreams "EventHubProvider" connStr "my-hub"
+let checkpoints = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONNECTION")
+
+let configureFn =
+    StreamProviders.addEventHubStreamsWithCheckpoints "EventHubProvider" connStr "my-hub" checkpoints
 
 // Apply to siloBuilder directly
 configureFn siloBuilder |> ignore
 ```
+
+Orleans does not start an Event Hubs provider without a checkpointer; this one keeps its checkpoints
+in Azure Table Storage. `addEventHubStreams` takes no checkpoint storage and is for silos that
+register their own `IStreamQueueCheckpointerFactory`. Both read the `$Default` consumer group.
 
 ### Azure Queue
 
@@ -5775,6 +5811,8 @@ siloConfig {
 
 ## TLS / mTLS
 
+See [what the certificates need](https://neftedollar.com/orleans-fsharp/security/#what-the-certificates-need) before choosing one.
+
 ### TLS by subject name
 
 Requires `Microsoft.Orleans.Connections.Security`.
@@ -5782,7 +5820,7 @@ Requires `Microsoft.Orleans.Connections.Security`.
 ```fsharp
 siloConfig {
     useLocalhostClustering
-    useTls "CN=my-silo-cert"
+    useTls "CN=orleans.example.com"
 }
 ```
 
@@ -5802,7 +5840,7 @@ siloConfig {
 ```fsharp
 siloConfig {
     useLocalhostClustering
-    useMutualTls "CN=my-silo-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -6135,7 +6173,7 @@ let config = siloConfig {
     addRedisReminderService redisConn
 
     // Security
-    useMutualTls "CN=orleans-silo"
+    useMutualTls "CN=orleans.example.com"
 
     // Observability
     enableHealthChecks
@@ -6282,12 +6320,15 @@ clientConfig {
 
 ## TLS
 
+Clients need a certificate with the same DNS name as the silos' certificate. See
+[what the certificates need](https://neftedollar.com/orleans-fsharp/security/#what-the-certificates-need).
+
 ### TLS by subject name
 
 ```fsharp
 clientConfig {
     useLocalhostClustering
-    useTls "CN=my-client-cert"
+    useTls "CN=orleans.example.com"
 }
 ```
 
@@ -6307,7 +6348,7 @@ clientConfig {
 ```fsharp
 clientConfig {
     useLocalhostClustering
-    useMutualTls "CN=my-client-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -6406,7 +6447,7 @@ let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000"; "10.0.0.2:30000" ]
     clusterId "production"
     serviceId "my-app"
-    useMutualTls "CN=orleans-client"
+    useMutualTls "CN=orleans.example.com"
     gatewayListRefreshPeriod (TimeSpan.FromSeconds 30.)
     addMemoryStreams "Events"
 }
@@ -6922,17 +6963,17 @@ old-looking object using the new binary does not prove backward compatibility.
 
 ## TLS Encryption
 
-Orleans silo-to-silo and client-to-silo communication can be encrypted with TLS. Requires the `Microsoft.Orleans.Connections.Security` NuGet package.
+Orleans silo-to-silo and client-to-silo communication can be encrypted with TLS. Requires the `Microsoft.Orleans.Connections.Security` NuGet package on every silo and client.
 
 ### Silo TLS
 
 ```fsharp
 open Orleans.FSharp.Runtime
 
-// By certificate subject name (from certificate store)
+// By certificate subject name (from the certificate store)
 let config = siloConfig {
     addRedisClustering redisConn
-    useTls "CN=my-silo-cert"
+    useTls "CN=orleans.example.com"
 }
 
 // By certificate instance
@@ -6949,22 +6990,42 @@ let config = siloConfig {
 ```fsharp
 let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000" ]
-    useTls "CN=my-client-cert"
+    useTls "CN=orleans.example.com"
 }
+```
+
+### What the certificates need
+
+- **A trusted chain and a private key.** Self-signed or expired certificates are refused.
+- **The right store,** when looked up by subject: the current user's personal store, then the local machine's where the platform has one (Linux does not).
+- **One common DNS name.** Each side only accepts a peer whose certificate carries the DNS name of its own certificate (the first DNS entry of the subject alternative name; wildcards work). Silos and clients can hold different certificates, issued for the same name.
+
+When the names have to differ, leave the TLS keyword out and name the expected peer with the native call:
+
+```fsharp
+open Orleans.Hosting
+
+builder.UseOrleansClient(fun client ->
+    ClientConfig.applyToBuilder config client
+
+    client.UseTls(clientCert, fun options ->
+        options.OnAuthenticateAsClient <- fun _ handshake -> handshake.TargetHost <- "silo.example.com")
+    |> ignore)
+|> ignore
 ```
 
 ---
 
 ## Mutual TLS (mTLS)
 
-Mutual TLS requires both the server and client to present certificates. This provides stronger authentication than one-way TLS.
+With mutual TLS both sides present a certificate. Orleans asks for one on every connection by default, so `useTls` already refuses a client without a certificate; `useMutualTls` applies the same configuration and states the intent.
 
 ### Silo mTLS
 
 ```fsharp
 let config = siloConfig {
     addRedisClustering redisConn
-    useMutualTls "CN=my-silo-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 
 // Or with a certificate instance
@@ -6979,7 +7040,7 @@ let config = siloConfig {
 ```fsharp
 let config = clientConfig {
     useStaticClustering [ "10.0.0.1:30000" ]
-    useMutualTls "CN=my-client-cert"
+    useMutualTls "CN=orleans.example.com"
 }
 ```
 
@@ -6988,7 +7049,7 @@ let config = clientConfig {
 - Always use valid certificates from a trusted certificate authority in production.
 - Never disable certificate validation in production environments.
 - Rotate certificates before they expire.
-- Use separate certificates for silos and clients in mTLS deployments.
+- Use separate certificates for silos and clients in mTLS deployments, issued for the same DNS name.
 - Store certificate passwords in a secrets manager (Azure Key Vault, AWS Secrets Manager, HashiCorp Vault).
 
 ---
@@ -7322,7 +7383,7 @@ TLS is configured. Ensure TLS is enabled in production:
 
 ```fsharp
 let config = siloConfig {
-    useTls "CN=my-silo-cert"   // encrypts all silo communication
+    useTls "CN=orleans.example.com"   // encrypts all silo communication
 }
 ```
 
@@ -7462,7 +7523,8 @@ type ResilienceOptions =
         /// Delay between retries. Default: 1 second
         RetryDelay: TimeSpan
 
-        /// Open the circuit after this many consecutive failures. None = disabled.
+        /// Open the circuit after this many consecutive failures, however far apart they
+        /// are. A success starts the count again. None = disabled.
         /// `execute` caches circuit state by the identity of this exact immutable options
         /// instance plus result type — see "Circuit state and pipeline identity" below.
         CircuitBreakerThreshold: int option
@@ -7494,7 +7556,7 @@ call itself, not at configuration time:
 
 - `Timeout` must be between **10 ms and 24 hours**. `TimeSpan.Zero` is not "no timeout"; use
   `None` for that.
-- `CircuitBreakerThreshold` must be **at least 2** (it maps to Polly's `MinimumThroughput`).
+- `CircuitBreakerThreshold` must be **at least 2**, the lowest `MinimumThroughput` Polly accepts.
   `Some 1` and `Some 0` both throw.
 
 ### `GrainResilience.retry`
@@ -7664,7 +7726,7 @@ val circuitBreaker
 ```
 
 ```fsharp
-// Open after 5 failures; stay open for 30 seconds
+// Open after 5 consecutive failures; stay open for 30 seconds
 let private cb = GrainResilience.circuitBreaker 5 (TimeSpan.FromSeconds 30)
 
 member _.CallExternalService(cmd) =
@@ -7706,7 +7768,8 @@ This means:
   ```
 
 - The circuit breaker sits between them, so it sees one outcome per execution — the retry
-  strategy's final verdict, not each attempt.
+  strategy's final verdict, not each attempt. A cancelled execution, including one ended by the
+  outer timeout, neither counts as a failure nor resets the count.
 - A single Polly `TimeoutRejectedException` or `BrokenCircuitException` bypasses the retry.
 
 ### Circuit state and pipeline identity
@@ -8469,46 +8532,45 @@ The silo is pre-configured with in-memory storage (the default store plus `Defau
 
 ## Kubernetes
 
-The `Kubernetes` module (namespace `Orleans.FSharp.Kubernetes`) configures silo clustering
-for Kubernetes deployments.  It uses reflection to call the Orleans Kubernetes extension
-method, so the NuGet package `Microsoft.Orleans.Hosting.Kubernetes` remains an optional
-runtime dependency — your silo project only needs it when deployed to Kubernetes.
+The `Kubernetes` module (namespace `Orleans.FSharp.Kubernetes`) integrates a silo with the pod it
+runs in: the silo's name, address and cluster identity come from the pod, and silos whose pod has
+been deleted are declared dead. It calls Orleans' `UseKubernetesHosting` by reflection, so the NuGet
+package `Microsoft.Orleans.Hosting.Kubernetes` remains an optional runtime dependency — your silo
+project only needs it when deployed to Kubernetes.
 
-### Standard Kubernetes clustering
+It does not store cluster membership. Configure a clustering provider as well; a silo without one
+does not start.
+
+### Kubernetes hosting with Redis clustering
 
 ```fsharp
 open Orleans.FSharp.Kubernetes
 
-// Returns ISiloBuilder -> ISiloBuilder; apply during silo configuration
-let configure = Kubernetes.useKubernetesClustering
+let config = siloConfig {
+    addRedisClustering redisConn
+    addRedisStorage "Default" redisConn
+}
 
-// Wire it into a siloConfig manually when you need more control
 builder.UseOrleans(fun siloBuilder ->
-    siloBuilder |> configure |> ignore) |> ignore
+    SiloConfig.applyToSiloBuilder config siloBuilder
+    Kubernetes.useKubernetesClustering siloBuilder |> ignore)
+|> ignore
 ```
 
-### Multi-tenant: Kubernetes clustering with a custom namespace
+### Multi-tenant: a custom namespace as the service id
 
 ```fsharp
 // Uses the Kubernetes namespace as the Orleans ServiceId
-let configure = Kubernetes.useKubernetesClusteringWithNamespace "my-k8s-namespace"
-
-builder.UseOrleans(fun siloBuilder ->
-    siloBuilder |> configure |> ignore) |> ignore
+Kubernetes.useKubernetesClusteringWithNamespace "my-k8s-namespace" siloBuilder |> ignore
 ```
 
-### How it works
-
-Both functions search all loaded assemblies for the `UseKubernetesHosting` extension method
-at runtime.  If the package is not found, an `InvalidOperationException` is thrown with a
-clear message naming the missing NuGet package.  This keeps the core library free of a hard
-assembly dependency on the Kubernetes hosting package.
+If the package is not referenced, both functions throw an `InvalidOperationException` that names it.
 
 ### API
 
 | Function | Signature | Description |
 |---|---|---|
-| `Kubernetes.useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Configure Kubernetes clustering (uses Kubernetes API for silo discovery) |
+| `Kubernetes.useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's name, address and cluster identity from its pod |
 | `Kubernetes.useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, but sets `ClusterOptions.ServiceId` to the given namespace |
 
 ---
@@ -9088,7 +9150,7 @@ handler side is still an F# record. An observer facade is a possible future addi
 
 **Supported version policy, verified runtimes, and relevant changes in new Orleans releases.**
 
-Orleans.FSharp 5.1.1 (15 December 2026) supports Orleans 10.1.0 through 10.4.2.
+Orleans.FSharp 5.2.0 (25 December 2026) supports Orleans 10.1.0 through 10.4.2.
 The new stream start controls are optional. They do not change the functional grain wire format.
 See [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/).
 
@@ -9107,7 +9169,7 @@ current event-sourcing surface uses `JournaledGrain.ClearLogAsync`, which is abs
 | 10.0.x | Not supported | Missing an API required by the current Orleans.FSharp assemblies |
 | 10.1.0 | Supported floor | The version used to compile packages and one end of the CI matrix |
 | 10.3.1 | Previous compatibility target | Covered by the 5.0.1 release checks |
-| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.1.1 |
+| 10.4.2 | Newest verified Orleans version | The newest-version compatibility target for 5.2.0 |
 
 The package floor moves when the assemblies require a newer Orleans API for normal operation.
 Optional newer-runtime features may instead use a capability check and a clear unsupported-runtime
@@ -9241,7 +9303,7 @@ persisted data can be rolled back without an explicit schema migration strategy.
 
 # API Reference
 
-> This reference describes Orleans.FSharp 5.1.1 (release date: 15 December 2026). See
+> This reference describes Orleans.FSharp 5.2.0 (release date: 25 December 2026). See
 > [Release and Production Status](https://neftedollar.com/orleans-fsharp/release-status/) for verified production boundaries.
 
 **Quick reference for the public modules, types, and functions in Orleans.FSharp.**
@@ -9940,7 +10002,8 @@ A functional definition consumes a stream declaratively with `onStream` instead;
 
 | Function | Signature | Description |
 |---|---|---|
-| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider |
+| `addEventHubStreamsWithCheckpoints` | `string -> string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider with checkpoints in Azure Table Storage |
+| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider without a checkpointer; register your own |
 | `addAzureQueueStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Azure Queue provider |
 | `addRedisStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Redis Streams provider (**experimental**: needs a prerelease `Microsoft.Orleans.Streaming.Redis`) |
 | `withInitialSubscriptionStartPosition` | `string -> StreamStartPosition -> ISiloBuilder -> ISiloBuilder` | named-provider default, Orleans 10.4+; does not register a provider or rewind an existing subscription |
@@ -9970,8 +10033,8 @@ for the same setting. See [silo configuration](https://neftedollar.com/orleans-f
 
 | Function | Signature | Description |
 |---|---|---|
-| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Enable K8s clustering |
-| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | K8s with custom namespace |
+| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's identity from its pod; needs a clustering provider as well |
+| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, with the namespace as `ServiceId` |
 
 ---
 
@@ -10132,7 +10195,7 @@ the public `AllowAsync` suppression attribute; installing it alone does not run 
 [Analyzers guide](https://neftedollar.com/orleans-fsharp/analyzers/).
 
 ```bash
-dotnet add package Orleans.FSharp.Analyzers --version 5.1.1
+dotnet add package Orleans.FSharp.Analyzers --version 5.2.0
 ```
 
 ### Diagnostics
@@ -10211,7 +10274,7 @@ The returned value has the exact API-record type.
 
 ## Which Orleans versions are supported?
 
-Orleans.FSharp 5.1.1 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
+Orleans.FSharp 5.2.0 is tested on Orleans 10.1.0 and 10.4.2. Explicit stream start
 positions and provider defaults require Orleans 10.4+ without raising the package
 minimum. A NuGet lower bound means older 10.0.x versions are not selected. See
 [Orleans Compatibility](https://neftedollar.com/orleans-fsharp/compatibility/) for release-specific notes and verification boundaries.
@@ -10244,7 +10307,7 @@ implemented, and the wrapper preserves that behavior.
 
 ## Are DurableGrain, Microsoft.Orleans.Journaling, and Durable Jobs included?
 
-Not in the Orleans.FSharp 5.1.1 release. They are intentionally deferred; the journaled
+Not in the Orleans.FSharp 5.2.0 release. They are intentionally deferred; the journaled
 functional grain is built over Orleans log-consistency providers. Experimental journaling support
 can be isolated in a future opt-in subpackage instead of making the stable package depend on it.
 
@@ -10261,7 +10324,7 @@ The Dashboard activation table displays the functional manifest type, for exampl
 ## How do I start a project?
 
 ```bash
-dotnet new install Orleans.FSharp.Templates@5.1.1
+dotnet new install Orleans.FSharp.Templates@5.2.0
 dotnet new orleans-fsharp -n MyApp
 ```
 
@@ -10308,7 +10371,7 @@ own workload.
 | **F# API** | Typed API records with `grainContract` / `grainFor`; `siloConfig {}` for hosting | Manual interop (class inheritance) | Native CEs (`actorOf`, `spawnAnonymous`) | None (C# API) |
 | **State persistence** | Typed facets (`usePersistentState`) | Automatic (attribute) | Manual | Manual |
 | **Type safety** | Compile-time checked API records, DU state | Runtime errors | Typed messages | Runtime errors |
-| **Clustering** | Built-in (Redis, Azure, Kubernetes) | Built-in | Akka.Cluster | Built-in |
+| **Clustering** | Built-in (Redis, Azure Table, ADO.NET) | Built-in | Akka.Cluster | Built-in |
 | **.NET version** | .NET 10 | .NET 10 | .NET 6+ | .NET 6+ |
 | **Testing** | GrainArbitrary + FsCheck | Manual mocking | TestKit | Manual mocking |
 | **Backed by** | Community (MIT) | Microsoft | Community | Community |
@@ -10407,7 +10470,7 @@ Akkling provides an idiomatic F# API for Akka.NET — a port of the JVM Akka act
 - You need automatic state persistence without boilerplate
 - You want property-based testing with auto-generated command sequences
 - You are targeting .NET 10
-- You want built-in Kubernetes clustering support
+- You deploy to Kubernetes and want silos to take their identity from their pod
 
 ## Orleans.FSharp vs Proto.Actor
 

@@ -417,7 +417,7 @@ let ``circuitBreaker opens after threshold failures`` () =
         let breakDuration = TimeSpan.FromSeconds(60.0)
         let pipeline = GrainResilience.circuitBreaker threshold breakDuration
 
-        // Drive failures to saturate the sampling window
+        // Drive exactly the threshold's worth of consecutive failures
         for _ in 1 .. threshold do
             try
                 do! pipeline.ExecuteAsync(fun _ct ->
@@ -441,6 +441,74 @@ let ``circuitBreaker opens after threshold failures`` () =
 
         test <@ not (isNull ex) @>
         test <@ ex :? BrokenCircuitException @>
+    }
+
+/// Runs one call through the pipeline and reports what the caller saw.
+let private outcome (pipeline: ResiliencePipeline) (call: unit -> Task) =
+    task {
+        try
+            do! pipeline.ExecuteAsync(fun _ct -> ValueTask(call ()))
+            return "success"
+        with
+        | :? BrokenCircuitException -> return "rejected"
+        | _ -> return "failure"
+    }
+
+let private failing () : Task = Task.FromException(InvalidOperationException "forced failure")
+let private succeeding () : Task = Task.CompletedTask
+
+[<Fact>]
+let ``circuitBreaker counts consecutive failures however far apart they are`` () =
+    task {
+        // Retries and slow calls put seconds between failures. 4.5 s is longer than the sampling
+        // window this threshold used to get, in which the first failure was already forgotten.
+        let pipeline = GrainResilience.circuitBreaker 2 (TimeSpan.FromSeconds 60.0)
+        let! first = outcome pipeline failing
+        do! Task.Delay(TimeSpan.FromSeconds 4.5)
+        let! second = outcome pipeline failing
+        let! third = outcome pipeline succeeding
+        test <@ [ first; second; third ] = [ "failure"; "failure"; "rejected" ] @>
+    }
+
+[<Fact>]
+let ``a success restarts the count of consecutive failures`` () =
+    task {
+        let pipeline = GrainResilience.circuitBreaker 3 (TimeSpan.FromSeconds 60.0)
+        let observed = ResizeArray<string>()
+
+        for call in [ failing; failing; succeeding; failing; failing; failing; succeeding ] do
+            let! result = outcome pipeline call
+            observed.Add result
+
+        test
+            <@
+                List.ofSeq observed = [ "failure"; "failure"; "success"; "failure"; "failure"; "failure"; "rejected" ]
+            @>
+    }
+
+[<Fact>]
+let ``a failed probe reopens the circuit even after a late success`` () =
+    task {
+        let pipeline = GrainResilience.circuitBreaker 2 (TimeSpan.FromMilliseconds 500.0)
+
+        // In flight while the circuit opens, successful only afterwards.
+        let late = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let lateOutcome = outcome pipeline (fun () -> late.Task)
+        let! _ = outcome pipeline failing
+        let! _ = outcome pipeline failing
+        late.SetResult()
+        let! lateResult = lateOutcome
+
+        do! Task.Delay(TimeSpan.FromMilliseconds 700.0)
+        let! probe = outcome pipeline failing
+        let! afterProbe = outcome pipeline succeeding
+        test <@ [ lateResult; probe; afterProbe ] = [ "success"; "failure"; "rejected" ] @>
+
+        do! Task.Delay(TimeSpan.FromMilliseconds 700.0)
+        let! recovered = outcome pipeline succeeding
+        let! closed = outcome pipeline failing
+        let! stillClosed = outcome pipeline succeeding
+        test <@ [ recovered; closed; stillClosed ] = [ "success"; "failure"; "success" ] @>
     }
 
 [<Fact>]
@@ -599,7 +667,7 @@ let ``buildPipeline rejects options outside the bounds Polly validates`` () =
     test
         <@ not (builds { GrainResilience.defaultOptions with Timeout = Some(TimeSpan.FromHours 25.0) }) @>
 
-    // CircuitBreakerThreshold maps to MinimumThroughput, which starts at 2
+    // Polly's MinimumThroughput starts at 2, and so does CircuitBreakerThreshold
     test <@ not (builds (withThreshold 1)) @>
     test <@ builds (withThreshold 2) @>
 

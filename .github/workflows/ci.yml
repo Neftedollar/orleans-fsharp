@@ -61,6 +61,10 @@ jobs:
       # matrix entry, establishes a warm and consistent state before any test step runs.
       - run: dotnet build --verbosity normal ${{ matrix.arg }}
       - run: dotnet test tests/Orleans.FSharp.Tests --verbosity normal ${{ matrix.arg }}
+      # The optional providers are reached by reflection, so the compiler never sees whether a
+      # call fits the package. This applies every helper with the real packages, on both ends of
+      # the version range.
+      - run: dotnet test tests/Orleans.FSharp.ProviderTests --verbosity normal ${{ matrix.arg }}
       # spec 003: the functional grain runtime's Integration suite runs on both ends of the
       # Orleans version matrix, not just the floor. The complete functional surface takes about
       # one minute per matrix entry — Redis-gated tests inside this filter are skipped here (no
@@ -184,6 +188,13 @@ jobs:
         run: >
           dotnet test tests/Orleans.FSharp.Integration
           --filter "FullyQualifiedName~Redis"
+          --verbosity normal ${{ matrix.arg }}
+      - name: Run a silo on the Redis provider helpers
+        env:
+          ORLEANS_FSHARP_REDIS: localhost:6379
+        run: >
+          dotnet test tests/Orleans.FSharp.ProviderTests
+          --filter "FullyQualifiedName~RedisProviderTests"
           --verbosity normal ${{ matrix.arg }}
 
   examples:
@@ -421,7 +432,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v5.* ]]; then
             candidate="${GITHUB_REF_NAME#v}"
           else
-            candidate="5.1.1-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+            candidate="5.2.0-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
           fi
           echo "version=$candidate" >> "$GITHUB_OUTPUT"
           echo "Release candidate: $candidate"

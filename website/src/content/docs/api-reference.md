@@ -5,7 +5,7 @@ description: "Quick reference for the public modules, types, and functions in Or
 
 # API Reference
 
-> This reference describes Orleans.FSharp 5.1.1 (release date: 15 December 2026). See
+> This reference describes Orleans.FSharp 5.2.0 (release date: 25 December 2026). See
 > [Release and Production Status](/orleans-fsharp/release-status/) for verified production boundaries.
 
 **Quick reference for the public modules, types, and functions in Orleans.FSharp.**
@@ -704,7 +704,8 @@ A functional definition consumes a stream declaratively with `onStream` instead;
 
 | Function | Signature | Description |
 |---|---|---|
-| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider |
+| `addEventHubStreamsWithCheckpoints` | `string -> string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider with checkpoints in Azure Table Storage |
+| `addEventHubStreams` | `string -> string -> string -> ISiloBuilder -> ISiloBuilder` | Event Hubs provider without a checkpointer; register your own |
 | `addAzureQueueStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Azure Queue provider |
 | `addRedisStreams` | `string -> string -> ISiloBuilder -> ISiloBuilder` | Redis Streams provider (**experimental**: needs a prerelease `Microsoft.Orleans.Streaming.Redis`) |
 | `withInitialSubscriptionStartPosition` | `string -> StreamStartPosition -> ISiloBuilder -> ISiloBuilder` | named-provider default, Orleans 10.4+; does not register a provider or rewind an existing subscription |
@@ -734,8 +735,8 @@ for the same setting. See [silo configuration](/orleans-fsharp/silo-configuratio
 
 | Function | Signature | Description |
 |---|---|---|
-| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Enable K8s clustering |
-| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | K8s with custom namespace |
+| `useKubernetesClustering` | `ISiloBuilder -> ISiloBuilder` | Take the silo's identity from its pod; needs a clustering provider as well |
+| `useKubernetesClusteringWithNamespace` | `string -> ISiloBuilder -> ISiloBuilder` | Same, with the namespace as `ServiceId` |
 
 ---
 
@@ -896,7 +897,7 @@ the public `AllowAsync` suppression attribute; installing it alone does not run 
 [Analyzers guide](/orleans-fsharp/analyzers/).
 
 ```bash
-dotnet add package Orleans.FSharp.Analyzers --version 5.1.1
+dotnet add package Orleans.FSharp.Analyzers --version 5.2.0
 ```
 
 ### Diagnostics

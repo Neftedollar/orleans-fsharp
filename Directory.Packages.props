@@ -32,6 +32,25 @@
     <PackageVersion Include="Microsoft.Orleans.Clustering.Redis"             Version="$(OrleansVersion)" />
     <PackageVersion Include="Microsoft.Orleans.Persistence.Redis"            Version="$(OrleansVersion)" />
     <PackageVersion Include="Microsoft.Orleans.Persistence.Memory"           Version="$(OrleansVersion)" />
+    <!-- Optional providers. The libraries reach these by reflection and never reference them;
+         only tests/Orleans.FSharp.ProviderTests does. Redis streaming ships as alpha only. -->
+    <PackageVersion Include="Microsoft.Orleans.Clustering.AdoNet"            Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Clustering.AzureStorage"      Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Connections.Security"         Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.GrainDirectory.AzureStorage"  Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.GrainDirectory.Redis"         Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Hosting.Kubernetes"           Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Persistence.AdoNet"           Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Persistence.AzureStorage"     Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Persistence.Cosmos"           Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Persistence.DynamoDB"         Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Reminders.Redis"              Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Streaming.AzureStorage"       Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Streaming.EventHubs"          Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.Streaming.Redis"              Version="$(OrleansVersion)-alpha.1" />
+    <!-- KubernetesClient, behind Microsoft.Orleans.Hosting.Kubernetes, asks for a YamlDotNet
+         affected by GHSA-r5w3-c3gf-w53h. Test-only here; it does not reach our packages. -->
+    <PackageVersion Include="YamlDotNet"                                     Version="18.1.2" />
     <!-- Override Dashboard 10.1's vulnerable 1.15 dependency. 1.20.x also satisfies
          Dashboard 10.4.2 without pulling DiagnosticSource 11 into net10.0. -->
     <PackageVersion Include="OpenTelemetry.Api"                              Version="1.20.1" />
